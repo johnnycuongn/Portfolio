@@ -175,6 +175,11 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
   const [note, setNote] = useState('');
   const textRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  /* Which capture the in-flight suggestion belongs to. `QuickAdd` stays mounted when
+     the sheet closes — only the `AnimatePresence` child goes — so a search started
+     before a close is still running after `reset()` has cleared the rows. Bumping
+     this on every reset makes that answer land nowhere. */
+  const suggestRun = useRef(0);
 
   const reset = useCallback(() => {
     setText('');
@@ -184,6 +189,7 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
     // Suggestions belong to the capture that asked for them. Reopening the sheet to
     // find the last goal's plan attached to a blank draft would be a data-loss bug
     // wearing a helpful hat.
+    suggestRun.current += 1;
     setReview([]);
     setSources([]);
     setSuggestError(null);
@@ -296,6 +302,7 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
    * read-only, so the worst outcome here is a wasted wait.
    */
   const suggest = useCallback(async () => {
+    const run = suggestRun.current;
     setSuggesting(true);
     setSuggestError(null);
 
@@ -312,6 +319,8 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
         message?: string;
       };
 
+      if (run !== suggestRun.current) return;
+
       if (!response.ok || body.ok !== true) {
         setSuggestError(body.message ?? 'Claude could not draft a plan just now.');
         return;
@@ -326,9 +335,10 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
       setReview(rows);
       setSources(Array.isArray(body.sources) ? body.sources : []);
     } catch {
+      if (run !== suggestRun.current) return;
       setSuggestError('No connection, so nothing was suggested.');
     } finally {
-      setSuggesting(false);
+      if (run === suggestRun.current) setSuggesting(false);
     }
   }, [draft, note]);
 
@@ -959,7 +969,10 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
                       : phase.kind === 'saving'
                         ? 'Saving'
                         : confirming
-                          ? selected.milestones > 0
+                          ? /* The same `draft.kind` gate `save()` uses: switching Type
+                               away from Goal leaves `review` populated but sends
+                               `{ milestones: [] }`, so the count must go with it. */
+                            draft.kind === 'goal' && selected.milestones > 0
                             ? `Log it + ${selected.milestones + selected.tasks}`
                             : 'Log it'
                           : 'Continue'}
