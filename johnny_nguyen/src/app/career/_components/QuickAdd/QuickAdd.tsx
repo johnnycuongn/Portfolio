@@ -26,11 +26,12 @@
  * than 16px, and a 34px control is a miss waiting to happen on a moving train.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useRouter } from 'next/navigation';
+import { v4 as uuid } from 'uuid';
 
-import { COMPETENCY_SEED, type HorizonType } from '@/lib/career/types';
+import { COMPETENCY_SEED, type Effort, type HorizonType } from '@/lib/career/types';
 import { currentHorizonValue } from '@/lib/career/horizon';
 import { useCareerChrome } from '../PanelLayout/CareerChrome';
 import {
@@ -41,6 +42,15 @@ import {
   type QuickAddDraft,
   type QuickAddKind,
 } from './draft';
+import {
+  coercePlan,
+  countSelected,
+  selectedPlan,
+  toReview,
+  type ReviewMilestone,
+} from '../GoalDetail/plan';
+import { ReviewRows } from '../PlanReview/ReviewRows';
+import type { PlanSource } from './suggest';
 
 type GoalOption = { id: string; title: string; status: string; competencyId: string };
 
@@ -56,6 +66,43 @@ const KIND_LABELS: Record<QuickAddKind, string> = {
   milestone: 'Milestone',
   task: 'Task',
 };
+
+/**
+ * The empty state of the box, and the only teaching surface this feature has.
+ *
+ * An empty text field that accepts "plain language" tells you nothing about what
+ * plain language it accepts — so the four kinds the parser can produce each get one
+ * line here, written the way you would actually say the thing rather than as a
+ * template with slots. Tapping one loads it into the box: the fastest way to learn
+ * what the parser hears is to watch it read a sentence and hand back a filled form,
+ * and that costs nothing because the parse never writes.
+ *
+ * Ordered by how often the box gets opened for each: a win is what you reach for on
+ * a Friday, a goal is a once-a-quarter act, and the two attached kinds are rarer
+ * still because the goal's own screen is the better place for them.
+ */
+const EXAMPLES: ReadonlyArray<{ label: string; text: string }> = [
+  {
+    label: 'A win — something that already happened',
+    text: 'Ran the checkout outage on Tuesday, brought recovery down from 40 min to 12',
+  },
+  {
+    label: 'A goal — something you are aiming at',
+    text: 'Learn Rust well enough to ship a service this quarter, so I stop waiting on the platform team',
+  },
+  {
+    label: 'A goal you are parking for later',
+    text: 'Someday: AWS solutions architect cert, about 40 hours and $150',
+  },
+  {
+    label: 'A milestone on a goal you already have',
+    text: 'Milestone for the Rust goal: ownership chapter exercises done by 30 Nov',
+  },
+  {
+    label: 'A task on a goal you already have',
+    text: 'Task on the Rust goal: read chapter 4, small',
+  },
+];
 
 const HORIZON_LABELS: Record<HorizonType, string> = {
   none: 'No horizon',
@@ -117,7 +164,16 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
   const [draft, setDraft] = useState<QuickAddDraft>(() => emptyDraft(browserToday()));
   const [error, setError] = useState<string | null>(null);
   const [goalOptions, setGoalOptions] = useState<GoalOption[]>([]);
-  const textRef = useRef<HTMLInputElement>(null);
+  /* The suggestion step. Deliberately NOT folded into `Phase`: that union drives the
+     Save button's label and the whole sheet's busy state, and searching must leave
+     both alone — the goal is saveable the entire time this is running. */
+  const [canSuggest, setCanSuggest] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [review, setReview] = useState<ReviewMilestone[]>([]);
+  const [sources, setSources] = useState<PlanSource[]>([]);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [note, setNote] = useState('');
+  const textRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   const reset = useCallback(() => {
@@ -125,6 +181,14 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
     setPhase({ kind: 'typing' });
     setDraft(emptyDraft(browserToday()));
     setError(null);
+    // Suggestions belong to the capture that asked for them. Reopening the sheet to
+    // find the last goal's plan attached to a blank draft would be a data-loss bug
+    // wearing a helpful hat.
+    setReview([]);
+    setSources([]);
+    setSuggestError(null);
+    setSuggesting(false);
+    setNote('');
   }, []);
 
   // The goal picker's options, fetched once the box is first opened rather than on
@@ -136,8 +200,9 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
       try {
         const response = await fetch('/api/career/quick-add');
         if (!response.ok) return;
-        const body = (await response.json()) as { goals?: GoalOption[] };
+        const body = (await response.json()) as { goals?: GoalOption[]; suggest?: boolean };
         if (!cancelled && Array.isArray(body.goals)) setGoalOptions(body.goals);
+        if (!cancelled) setCanSuggest(body.suggest === true);
       } catch {
         // A missing picker degrades to "you cannot attach a milestone right now",
         // which is far better than a dialog that will not open.
@@ -224,6 +289,102 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
     }
   }, [text]);
 
+  /**
+   * Ask for a plan. Ten to thirty seconds, because it searches — which is why it is
+   * a button rather than part of the parse, and why nothing else on the sheet is
+   * disabled while it runs. Writes nothing: the route's `suggest` action is
+   * read-only, so the worst outcome here is a wasted wait.
+   */
+  const suggest = useCallback(async () => {
+    setSuggesting(true);
+    setSuggestError(null);
+
+    try {
+      const response = await fetch('/api/career/quick-add', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'suggest', draft, note: note.trim() }),
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        plan?: unknown;
+        sources?: PlanSource[];
+        message?: string;
+      };
+
+      if (!response.ok || body.ok !== true) {
+        setSuggestError(body.message ?? 'Claude could not draft a plan just now.');
+        return;
+      }
+
+      const rows = toReview(coercePlan(body.plan), () => uuid());
+      if (rows.length === 0) {
+        setSuggestError('Claude had nothing to suggest for this one. Save it and break it down later.');
+        return;
+      }
+
+      setReview(rows);
+      setSources(Array.isArray(body.sources) ? body.sources : []);
+    } catch {
+      setSuggestError('No connection, so nothing was suggested.');
+    } finally {
+      setSuggesting(false);
+    }
+  }, [draft, note]);
+
+  /* ------------------------------------------------------------- row edits */
+
+  const toggleMilestone = useCallback((id: string) => {
+    setReview((rows) =>
+      rows.map((row) => (row.id === id ? { ...row, included: !row.included } : row)),
+    );
+  }, []);
+
+  const toggleTask = useCallback((milestoneId: string, taskId: string) => {
+    setReview((rows) =>
+      rows.map((row) =>
+        row.id === milestoneId
+          ? {
+              ...row,
+              tasks: row.tasks.map((task) =>
+                task.id === taskId ? { ...task, included: !task.included } : task,
+              ),
+            }
+          : row,
+      ),
+    );
+  }, []);
+
+  const renameMilestone = useCallback((id: string, title: string) => {
+    setReview((rows) => rows.map((row) => (row.id === id ? { ...row, title } : row)));
+  }, []);
+
+  const renameTask = useCallback((milestoneId: string, taskId: string, title: string) => {
+    setReview((rows) =>
+      rows.map((row) =>
+        row.id === milestoneId
+          ? {
+              ...row,
+              tasks: row.tasks.map((task) => (task.id === taskId ? { ...task, title } : task)),
+            }
+          : row,
+      ),
+    );
+  }, []);
+
+  const setEffort = useCallback((milestoneId: string, taskId: string, effort: Effort) => {
+    setReview((rows) =>
+      rows.map((row) =>
+        row.id === milestoneId
+          ? {
+              ...row,
+              tasks: row.tasks.map((task) => (task.id === taskId ? { ...task, effort } : task)),
+            }
+          : row,
+      ),
+    );
+  }, []);
+
   const save = useCallback(async () => {
     const blocker = draftBlocker(draft);
     if (blocker) {
@@ -233,11 +394,13 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
     setPhase({ kind: 'saving' });
     setError(null);
 
+    const plan = draft.kind === 'goal' ? selectedPlan(review) : { milestones: [] };
+
     try {
       const response = await fetch('/api/career/quick-add', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'commit', draft }),
+        body: JSON.stringify({ action: 'commit', draft, plan }),
       });
       const body = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!response.ok || body.ok !== true) {
@@ -245,14 +408,19 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
         setPhase({ kind: 'confirm', parsed: false });
         return;
       }
-      chrome?.notify(`Logged “${draft.title}”`);
+      const added = plan.milestones.length;
+      chrome?.notify(
+        added > 0
+          ? `Logged “${draft.title}” with ${added} milestone${added === 1 ? '' : 's'}`
+          : `Logged “${draft.title}”`,
+      );
       onClose();
       router.refresh();
     } catch {
       setError('That could not be saved. Your text is still here.');
       setPhase({ kind: 'confirm', parsed: false });
     }
-  }, [chrome, draft, onClose, router]);
+  }, [chrome, draft, onClose, review, router]);
 
   const set = useCallback(<K extends keyof QuickAddDraft>(key: K, value: QuickAddDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -261,6 +429,7 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
 
   const confirming = phase.kind === 'confirm' || phase.kind === 'saving';
   const busy = phase.kind === 'parsing' || phase.kind === 'saving';
+  const selected = useMemo(() => countSelected(review), [review]);
 
   return (
     <AnimatePresence>
@@ -300,29 +469,40 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
               }}
             >
               {/* The capture line. Always visible, never scrolled away. */}
-              <div className="shrink-0 border-b border-rule px-4 pb-4 pt-4 sm:px-5">
+              <div className="shrink-0 border-b border-rule px-5 pb-5 pt-5 sm:px-6 sm:pb-6 sm:pt-6">
                 <h2 id="quick-add-heading" className="type-display text-[15px] text-ink">
                   Quick add
                 </h2>
                 <label htmlFor="quick-add-text" className="sr-only">
                   What happened, or what are you taking on?
                 </label>
-                <input
+                <textarea
                   id="quick-add-text"
                   ref={textRef}
-                  type="text"
+                  rows={2}
                   value={text}
                   onChange={(event) => setText(event.target.value)}
+                  /* A textarea keeps Enter for itself, and the form's implicit
+                     submission goes with it. This is still a one-thought box, so
+                     Enter has to mean "go"; Shift+Enter is the way to the second
+                     line. The guard repeats the submit button's disabled rule
+                     because implicit submission used to honour it for free. */
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' || event.shiftKey) return;
+                    event.preventDefault();
+                    if (busy || (!confirming && text.trim().length === 0)) return;
+                    event.currentTarget.form?.requestSubmit();
+                  }}
                   placeholder="Done: shipped the review queue, saves ops ~3 hrs/week"
                   maxLength={400}
                   autoComplete="off"
                   disabled={busy}
-                  className="mt-2 w-full border-none bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-faint sm:text-[15px]"
+                  className="mt-2.5 block w-full resize-none border-none bg-transparent text-[16px] leading-6 text-ink outline-none placeholder:text-ink-faint sm:text-[15px]"
                 />
               </div>
 
               {confirming ? (
-                <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto bg-surface-2 px-4 py-4 sm:px-5">
+                <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto bg-surface-2 px-5 py-5 sm:px-6 sm:py-6">
                   <p className="text-[12.5px] leading-snug text-ink-muted">
                     {phase.kind === 'confirm' && phase.parsed
                       ? `Read as a ${KIND_LABELS[draft.kind].toLowerCase()}. Change anything that is wrong.`
@@ -522,6 +702,88 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
                     </>
                   ) : null}
 
+                  {draft.kind === 'goal' && canSuggest ? (
+                    <div className="flex flex-col gap-2 border-t border-rule pt-4">
+                      {review.length === 0 ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={suggest}
+                            disabled={suggesting || !draft.title.trim()}
+                            className="h-11 w-full rounded-md border border-rule bg-surface px-4 text-[14px] text-ink transition-colors hover:border-rule-strong disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-auto sm:self-start sm:text-[13px]"
+                          >
+                            {suggesting ? 'Looking it up…' : 'Suggest milestones'}
+                          </button>
+                          <p className="m-0 text-[12px] leading-snug text-ink-faint">
+                            {suggesting
+                              ? 'Searching for what this actually involves. Ten to thirty seconds — the goal saves without it.'
+                              : 'Optional. Claude searches, then suggests milestones you can edit or untick.'}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <ReviewRows
+                            review={review}
+                            busy={busy}
+                            onToggleMilestone={toggleMilestone}
+                            onToggleTask={toggleTask}
+                            onRenameMilestone={renameMilestone}
+                            onRenameTask={renameTask}
+                            onEffort={setEffort}
+                          />
+
+                          {sources.length > 0 ? (
+                            /* What it read, not what it proved. These are shown so a suggestion can
+                               be checked before it is accepted — they are never written to the
+                               evidence fields, which mean something else entirely. */
+                            <p className="m-0 text-[11.5px] leading-[1.5] text-ink-faint">
+                              Read while drafting:{' '}
+                              {sources.map((source, index) => (
+                                <span key={source.url}>
+                                  {index > 0 ? ', ' : ''}
+                                  <a
+                                    href={source.url}
+                                    target="_blank"
+                                    rel="noreferrer noopener"
+                                    className="underline underline-offset-2 hover:text-ink-muted"
+                                  >
+                                    {source.title}
+                                  </a>
+                                </span>
+                              ))}
+                            </p>
+                          ) : null}
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              value={note}
+                              onChange={(event) => setNote(event.target.value)}
+                              disabled={suggesting}
+                              maxLength={300}
+                              placeholder="Steer it — what to include, what to skip"
+                              aria-label="What to steer the next suggestion towards"
+                              className={inputClass}
+                            />
+                            <button
+                              type="button"
+                              onClick={suggest}
+                              disabled={suggesting}
+                              className="h-11 shrink-0 rounded-md border border-rule bg-surface px-3 text-[13px] text-ink-muted transition-colors hover:border-rule-strong hover:text-ink disabled:opacity-40 sm:h-9 sm:text-[12.5px]"
+                            >
+                              {suggesting ? 'Looking it up…' : 'Suggest again'}
+                            </button>
+                          </div>
+                        </>
+                      )}
+
+                      {suggestError ? (
+                        <p role="alert" className="m-0 text-[12.5px] leading-[1.45] text-overdue">
+                          {suggestError}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
                   {draft.kind === 'win' ? (
                     <>
                       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
@@ -627,13 +889,52 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
                     </p>
                   ) : null}
                 </div>
-              ) : null}
+              ) : (
+                /* The guide. Same scroll region the form uses, so the sheet is one
+                   height on a phone whichever half is showing. */
+                <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto bg-surface-2 px-5 py-5 sm:px-6 sm:py-6">
+                  <p className="text-[12.5px] leading-snug text-ink-muted">
+                    Say it the way you would say it out loud. Tap one to try it:
+                  </p>
+
+                  <ul className="flex flex-col gap-1.5">
+                    {EXAMPLES.map((example) => (
+                      <li key={example.label}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setText(example.text);
+                            textRef.current?.focus();
+                          }}
+                          className="flex w-full flex-col gap-0.5 rounded-md border border-rule bg-surface px-3.5 py-2.5 text-left transition-colors hover:border-signal"
+                        >
+                          <span className="text-[11.5px] text-ink-faint">{example.label}</span>
+                          <span className="text-[13px] leading-snug text-ink">{example.text}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="flex flex-col gap-1.5 border-t border-rule pt-3">
+                    <p className="text-[12px] leading-snug text-ink-muted">
+                      It picks up the date, the number in a win, hours and dollars, a link and an
+                      S/M/L size when they are in your words — and never invents one that is not.
+                    </p>
+                    <p className="text-[12px] leading-snug text-ink-muted">
+                      A milestone or a task has to name a goal that already exists; you pick the
+                      goal on the next screen either way. Putting a task under a{' '}
+                      <em className="not-italic text-ink">milestone</em> is the one thing this box
+                      cannot do — open that goal and add it there.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* Pinned. On a phone the fields scroll underneath this and the two
                   decisions stay exactly where your thumb left them. */}
               <div
-                className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-rule bg-surface px-4 pt-3 sm:px-5"
-                style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.75rem)' }}
+                className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-rule bg-surface px-5 pt-4 sm:px-6"
+                style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)' }}
               >
                 <span className="order-2 min-w-0 flex-1 basis-full text-[12px] leading-snug text-ink-muted sm:order-1 sm:basis-auto">
                   {confirming
@@ -658,7 +959,9 @@ export default function QuickAdd({ open, onClose }: { open: boolean; onClose: ()
                       : phase.kind === 'saving'
                         ? 'Saving'
                         : confirming
-                          ? 'Log it'
+                          ? selected.milestones > 0
+                            ? `Log it + ${selected.milestones + selected.tasks}`
+                            : 'Log it'
                           : 'Continue'}
                   </button>
                 </div>
