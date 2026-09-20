@@ -30,6 +30,13 @@ import {
   fallbackDraft,
   type QuickAddDraft,
 } from '@/app/career/_components/QuickAdd/draft';
+import { coercePlan, normaliseNote } from '@/app/career/_components/GoalDetail/plan';
+import {
+  coerceSources,
+  suggestContext,
+  suggestSystemPrompt,
+  suggestUserPrompt,
+} from '@/app/career/_components/QuickAdd/suggest';
 import { getAttachableGoals } from '@/app/career/_queries';
 
 export const runtime = 'nodejs';
@@ -92,6 +99,37 @@ const CLAUDE = { model: 'claude-sonnet-5' } as const;
  * appears.
  */
 const PARSE_TIMEOUT_MS = 20_000;
+
+/**
+ * Suggesting is a different animal from parsing and gets its own budget.
+ *
+ * A search is two round trips to the model with a web fetch between them, and it
+ * is opt-in: nobody is waiting on this to capture anything, because the form is
+ * already on the screen and already saveable. Ninety seconds was tuned for a
+ * single answer; a searched plan wants twice that before it is worth giving up.
+ */
+const SUGGEST_TIMEOUT_MS = 150_000;
+
+/** A search, a read, an answer — and headroom for a second search. */
+const SUGGEST_MAX_TURNS = 6;
+
+/**
+ * Why a suggestion did not happen, in words. Every one of these is recoverable by
+ * doing nothing: the form underneath is filled in and the goal still saves.
+ */
+function describeSuggestFailure(error: unknown): [code: string, message: string] {
+  if (isCliMissing(error)) {
+    return [
+      'cli_missing',
+      'Suggestions run through the Claude Code CLI, which only exists on the machine ' +
+        'you develop on — not on this deployment.',
+    ];
+  }
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+    return ['timed_out', 'Claude took too long looking this up. Save the goal and try from its page.'];
+  }
+  return ['model_failed', 'Claude could not draft a plan just now. The goal still saves without one.'];
+}
 
 function systemPrompt(today: string): string {
   const competencyList = COMPETENCY_SEED.map((c) => `${c.id} (${c.name})`).join(', ');
@@ -376,6 +414,51 @@ export async function POST(request: Request) {
 
     const { draft, parsed } = await parse(text, today);
     return Response.json({ ok: true, draft, parsed });
+  }
+
+  if (input.action === 'suggest') {
+    // The draft is re-coerced like every other client payload, then asked whether
+    // it is even the sort of thing that gets suggestions.
+    const context = suggestContext(coerceDraft(input.draft, today));
+    if (!context) {
+      return Response.json(
+        {
+          ok: false,
+          error: 'not_suggestable',
+          message: 'Suggestions are only offered for a goal that has a title.',
+        },
+        { status: 400 },
+      );
+    }
+
+    const note = typeof input.note === 'string' ? normaliseNote(input.note) : '';
+
+    try {
+      const text = await askClaudeCli({
+        model: CLAUDE.model,
+        system: suggestSystemPrompt(),
+        prompt: suggestUserPrompt(context, note),
+        // The one place in this app that grants a tool. See lib/career/claudeCli.ts.
+        tools: ['WebSearch'],
+        maxTurns: SUGGEST_MAX_TURNS,
+        timeoutMs: SUGGEST_TIMEOUT_MS,
+      });
+
+      // One parse, two readings of it: the plan, and the links it says it opened.
+      // Both are coerced — this is the trust boundary, even though nothing here
+      // writes, because both go straight to a screen.
+      const raw = extractJson(text);
+      return Response.json({ ok: true, plan: coercePlan(raw), sources: coerceSources(raw) });
+    } catch (error) {
+      console.error('career/quick-add: suggest failed', error);
+
+      // Same reasoning as the parse path: a missing binary is every deployed
+      // build, not an incident, so it never raises an alert.
+      if (!isCliMissing(error)) after(() => notifyClaudeParseFailure(error));
+
+      const [code, message] = describeSuggestFailure(error);
+      return Response.json({ ok: false, error: code, message }, { status: 503 });
+    }
   }
 
   if (input.action === 'commit') {
