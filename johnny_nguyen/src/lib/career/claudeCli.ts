@@ -205,22 +205,53 @@ function run(
 /**
  * Is there a `claude` on PATH at all?
  *
- * Resolved once per process and cached, because the answer cannot change inside
- * a running server and because this is on the path of opening quick-add. It
- * spawns `--version` rather than shelling out to `which`, so it answers the
+ * It spawns `--version` rather than shelling out to `which`, so it answers the
  * question that actually matters — can this process start the binary — on every
  * platform, without a shell.
+ *
+ * Two rules keep this off the critical path, because it is awaited by the
+ * request that opens quick-add and that request also carries the goal picker:
+ *
+ * - The probe is aborted after {@link PROBE_TIMEOUT_MS}. `--version` answers in
+ *   milliseconds; anything slower is a first-run consent prompt, a stalled
+ *   update check or a wrapper waiting on stdin, and the honest answer is "no".
+ * - A "no" is cached only for {@link RETRY_AFTER_MS}, never for the life of the
+ *   process. A yes cannot go stale, but a no can — the CLI may be installed, or
+ *   the machine unwedged, while the server runs.
  *
  * Used to decide whether to *offer* a feature. It is never a security control:
  * `adminOnly()` guards the route whatever this returns.
  */
+const PROBE_TIMEOUT_MS = 2_000;
+const RETRY_AFTER_MS = 30_000;
+
 let availability: Promise<boolean> | null = null;
+/** When the cached answer turned out to be `false`; `0` while it is `true` or pending. */
+let negativeAt = 0;
 
 export function claudeCliAvailable(): Promise<boolean> {
-  availability ??= new Promise<boolean>((resolve) => {
-    const child = spawn('claude', ['--version'], { stdio: 'ignore', cwd: tmpdir() });
+  if (availability !== null && negativeAt !== 0 && Date.now() - negativeAt >= RETRY_AFTER_MS) {
+    availability = null;
+  }
+  availability ??= probeCli();
+  return availability;
+}
+
+function probeCli(): Promise<boolean> {
+  negativeAt = 0;
+  return new Promise<boolean>((resolve) => {
+    // `signal` makes node kill the child on timeout and surface it as `error`,
+    // the same mechanism `run()` uses. `stdio: 'ignore'` means there is no pipe
+    // left holding the event loop open afterwards.
+    const child = spawn('claude', ['--version'], {
+      stdio: 'ignore',
+      cwd: tmpdir(),
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
     child.on('error', () => resolve(false));
     child.on('close', (code) => resolve(code === 0));
+  }).then((answer) => {
+    if (!answer) negativeAt = Date.now();
+    return answer;
   });
-  return availability;
 }
