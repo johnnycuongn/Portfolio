@@ -30,7 +30,8 @@ import {
   fallbackDraft,
   type QuickAddDraft,
 } from '@/app/career/_components/QuickAdd/draft';
-import { coercePlan, normaliseNote } from '@/app/career/_components/GoalDetail/plan';
+import { coercePlan, normaliseNote, type GeneratedPlan } from '@/app/career/_components/GoalDetail/plan';
+import { writePlan } from '@/lib/career/writePlan';
 import {
   coerceSources,
   suggestContext,
@@ -289,7 +290,10 @@ async function parse(text: string, today: string): Promise<{ draft: QuickAddDraf
 
 /* --------------------------------------------------------------- the writer */
 
-async function commit(draft: QuickAddDraft): Promise<{ kind: string; id: string }> {
+async function commit(
+  draft: QuickAddDraft,
+  plan: GeneratedPlan,
+): Promise<{ kind: string; id: string; milestones: number; tasks: number }> {
   const id = uuid();
   const now = new Date();
 
@@ -304,7 +308,7 @@ async function commit(draft: QuickAddDraft): Promise<{ kind: string; id: string 
       createdAt: now,
       updatedAt: now,
     });
-    return { kind: 'win', id };
+    return { kind: 'win', id, milestones: 0, tasks: 0 };
   }
 
   if (draft.kind === 'goal') {
@@ -333,7 +337,16 @@ async function commit(draft: QuickAddDraft): Promise<{ kind: string; id: string 
       createdAt: now,
       updatedAt: now,
     });
-    return { kind: 'goal', id };
+
+    // The plan the person actually ticked, written under the goal that now exists.
+    // Second, never first: a goal with no milestones is a normal goal, whereas
+    // milestones with no goal are not rows this schema can hold.
+    const written =
+      plan.milestones.length > 0
+        ? await writePlan(id, draft.competencyId, plan)
+        : { milestones: 0, tasks: 0 };
+
+    return { kind: 'goal', id, ...written };
   }
 
   // Milestone and task both hang off a goal that must already exist.
@@ -360,7 +373,7 @@ async function commit(draft: QuickAddDraft): Promise<{ kind: string; id: string 
       createdAt: now,
       updatedAt: now,
     });
-    return { kind: 'milestone', id };
+    return { kind: 'milestone', id, milestones: 0, tasks: 0 };
   }
 
   await db.insert(tasks).values({
@@ -373,7 +386,7 @@ async function commit(draft: QuickAddDraft): Promise<{ kind: string; id: string 
     createdAt: now,
     updatedAt: now,
   });
-  return { kind: 'task', id };
+  return { kind: 'task', id, milestones: 0, tasks: 0 };
 }
 
 /* ------------------------------------------------------------------- routes */
@@ -467,8 +480,14 @@ export async function POST(request: Request) {
     const blocker = draftBlocker(draft);
     if (blocker) return Response.json({ ok: false, error: blocker }, { status: 400 });
 
+    // Coerced exactly like the draft beside it, and for the same reason: this has
+    // been through an editing panel in a browser and is a suggestion, not a fact.
+    // A plan sent with anything other than a goal is dropped rather than refused —
+    // the capture is what matters, and there is nowhere to put milestones.
+    const plan = draft.kind === 'goal' ? coercePlan(input.plan) : { milestones: [] };
+
     try {
-      const result = await commit(draft);
+      const result = await commit(draft, plan);
       return Response.json({ ok: true, ...result });
     } catch (error) {
       console.error('career/quick-add: commit failed', error);
