@@ -14,6 +14,7 @@
  */
 
 import { eq } from 'drizzle-orm';
+import { revalidatePath } from 'next/cache';
 import { after } from 'next/server';
 import { v4 as uuid } from 'uuid';
 
@@ -31,7 +32,7 @@ import {
   type QuickAddDraft,
 } from '@/app/career/_components/QuickAdd/draft';
 import { coercePlan, normaliseNote, type GeneratedPlan } from '@/app/career/_components/GoalDetail/plan';
-import { writePlan } from '@/lib/career/writePlan';
+import { planRows } from '@/lib/career/writePlan';
 import {
   coerceSources,
   suggestContext,
@@ -312,7 +313,7 @@ async function commit(
   }
 
   if (draft.kind === 'goal') {
-    await db.insert(goals).values({
+    const goalInsert = db.insert(goals).values({
       id,
       title: draft.title,
       why: draft.why,
@@ -338,15 +339,32 @@ async function commit(
       updatedAt: now,
     });
 
-    // The plan the person actually ticked, written under the goal that now exists.
-    // Second, never first: a goal with no milestones is a normal goal, whereas
-    // milestones with no goal are not rows this schema can hold.
-    const written =
-      plan.milestones.length > 0
-        ? await writePlan(id, draft.competencyId, plan)
-        : { milestones: 0, tasks: 0 };
+    // The plan the person actually ticked, in the same batch as the goal it hangs
+    // off. One press of Save writes the goal and its plan or neither: a batch is
+    // one transaction, so a failing milestone insert takes the goal down with it
+    // and pressing Save again cannot leave a second copy of the goal behind.
+    //
+    // Still ordered goal-first inside the batch — milestones with no goal are not
+    // rows this schema can hold — and a brand-new goal has no milestones to
+    // append to, so the plan starts at sortOrder 0 with no SELECT to find that out.
+    const rows = planRows(id, draft.competencyId, plan, 0);
 
-    return { kind: 'goal', id, ...written };
+    if (rows.milestones.length === 0) {
+      await goalInsert;
+    } else if (rows.tasks.length === 0) {
+      await db.batch([goalInsert, db.insert(milestones).values(rows.milestones)]);
+    } else {
+      await db.batch([
+        goalInsert,
+        db.insert(milestones).values(rows.milestones),
+        db.insert(tasks).values(rows.tasks),
+      ]);
+    }
+
+    // What `writePlan` does for its own caller; the goal path used to inherit it.
+    if (rows.milestones.length > 0) revalidatePath('/career', 'layout');
+
+    return { kind: 'goal', id, milestones: rows.milestones.length, tasks: rows.tasks.length };
   }
 
   // Milestone and task both hang off a goal that must already exist.
