@@ -1,5 +1,6 @@
 {
   "name": "johnny_nguyen",
+  "productName": "Career Dashboard",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -13,10 +14,14 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
-    "check": "tsx scripts/check-content.ts && tsx scripts/check-fallback.ts && tsx scripts/check-storage.ts && tsx scripts/check-limits.ts && tsx scripts/check-knowledge.ts && tsx scripts/check-resume.ts && tsx scripts/check-sentinel.ts && tsx scripts/check-provider.ts && tsx scripts/check-slides.ts && tsx scripts/check-ask-storage.ts && tsx scripts/check-transcript.ts && tsx scripts/check-cache.ts && tsx scripts/check-seeds.ts && tsx scripts/check-blob-token.ts && tsx scripts/check-career-auth.ts && tsx scripts/check-career-logic.ts && tsx scripts/check-nav.ts"
+    "check": "tsx scripts/check-content.ts && tsx scripts/check-fallback.ts && tsx scripts/check-storage.ts && tsx scripts/check-limits.ts && tsx scripts/check-knowledge.ts && tsx scripts/check-resume.ts && tsx scripts/check-sentinel.ts && tsx scripts/check-provider.ts && tsx scripts/check-slides.ts && tsx scripts/check-ask-storage.ts && tsx scripts/check-transcript.ts && tsx scripts/check-cache.ts && tsx scripts/check-seeds.ts && tsx scripts/check-blob-token.ts && tsx scripts/check-career-auth.ts && tsx scripts/check-career-logic.ts && tsx scripts/check-career-plan.ts && tsx scripts/check-career-suggest.ts && tsx scripts/check-desktop.ts && tsx scripts/check-nav.ts",
+    "desktop:compile": "tsc -p desktop/tsconfig.json",
+    "desktop:icons": "tsx scripts/build-icons.ts",
+    "desktop:dev": "npm run desktop:compile && electron .",
+    "desktop:stage": "tsx scripts/stage-standalone.ts",
+    "desktop:dist": "npm run desktop:compile && npm run build && npm run desktop:stage && electron-builder"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.126.0",
     "@neondatabase/serverless": "^1.1.0",
     "@reduxjs/toolkit": "^2.5.1",
     "@vercel/analytics": "^2.0.1",
@@ -35,11 +40,47 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "drizzle-kit": "^0.31.10",
+    "electron": "^41.7.1",
+    "electron-builder": "^26.15.3",
     "eslint": "^9",
     "eslint-config-next": "15.1.7",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
     "tsx": "^4.23.7",
     "typescript": "^5"
-  }
+  },
+  "build": {
+    "appId": "com.johnnynguyen.career-dashboard",
+    "productName": "Career Dashboard",
+    "asar": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "package.json",
+      "desktop/dist/**",
+      "desktop/icon/**",
+      ".next/standalone/**",
+      ".next/standalone/node_modules/**/*",
+      "!node_modules/**"
+    ],
+    "mac": {
+      "icon": "desktop/icon/icon.icns",
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64"]
+        }
+      ],
+      "identity": null
+    },
+    "win": {
+      "icon": "desktop/icon/icon.png"
+    },
+    "linux": {
+      "icon": "desktop/icon/icon.png"
+    }
+  },
+  "main": "desktop/dist/main.js"
 }
