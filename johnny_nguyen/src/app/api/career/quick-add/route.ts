@@ -13,14 +13,13 @@
  * the URL.
  */
 
-import Anthropic from '@anthropic-ai/sdk';
 import { eq } from 'drizzle-orm';
 import { after } from 'next/server';
 import { v4 as uuid } from 'uuid';
 
 import { notifyClaudeParseFailure } from '@/lib/career/alerts';
 import { adminOnly } from '@/lib/career/auth';
-import { isProviderConfigured } from '@/app/_ai/provider';
+import { askClaudeCli, claudeCliAvailable, isCliMissing } from '@/lib/career/claudeCli';
 import { db } from '@/lib/db';
 import { goals, milestones, tasks, wins } from '@/lib/db/schema';
 import { COMPETENCY_SEED } from '@/lib/career/types';
@@ -71,33 +70,28 @@ const PROVIDERS = [
  * there, or am I inventing one?) rather than extraction — and the other two stay
  * underneath it on purpose.
  *
- * The credential here is an OAuth token, which is short-lived by nature: it will
- * expire, and when it does this call starts failing. That is precisely why Gemini
- * and Groq are still in the list. An expired token costs a slightly worse parse,
- * not a broken quick-add, and the form still opens either way.
+ * It is reached through the local Claude Code CLI rather than the HTTP API — see
+ * `lib/career/claudeCli.ts` for why the subscription token cannot call `/v1/messages`
+ * from this app at all. The practical consequence: **Claude parses on a laptop,
+ * Gemini parses in production**, because there is no `claude` binary on Vercel.
  *
- * OAuth tokens travel as `Authorization: Bearer` with a beta header, not as
- * `x-api-key` — swapping this for a console API key later is a credential change
- * AND a header change. The SDK reads ANTHROPIC_AUTH_TOKEN from the environment on
- * its own; it is named explicitly here so the dependency is greppable.
+ * That is a tolerable split here and only here. Quick-add's promise is that a form
+ * always opens, and the chain below keeps it whatever happens above. The plan
+ * generator has no such chain and simply says so when the CLI is absent.
  */
-const CLAUDE = {
-  model: 'claude-sonnet-5',
-  /** The level asked for: enough judgement for the call, not enough to be slow. */
-  effort: 'medium',
-  envKey: 'ANTHROPIC_AUTH_TOKEN',
-  oauthBeta: 'oauth-2025-04-20',
-} as const;
+const CLAUDE = { model: 'claude-sonnet-5' } as const;
 
 /**
  * A wrong guess costs one field. A slow guess costs the whole point of quick-add.
  *
- * Twelve rather than eight: Sonnet runs adaptive thinking, so a parse is a little
- * slower than the flash models were, and the budget has to cover the fall-through
- * to Gemini underneath it. The box opens immediately regardless — this is the wait
- * before the fields fill in, not a wait before anything appears.
+ * Twenty rather than twelve: the Claude leg is now a process spawn rather than an
+ * HTTP call, and a cold `claude` takes about six or seven seconds before it has
+ * said anything. The budget has to cover that *and* the fall-through to Gemini
+ * underneath it, or the fallback never gets its turn. The box opens immediately
+ * regardless — this is the wait before the fields fill in, not before anything
+ * appears.
  */
-const PARSE_TIMEOUT_MS = 12000;
+const PARSE_TIMEOUT_MS = 20_000;
 
 function systemPrompt(today: string): string {
   const competencyList = COMPETENCY_SEED.map((c) => `${c.id} (${c.name})`).join(', ');
@@ -144,39 +138,22 @@ function extractJson(raw: string): unknown {
 }
 
 /**
- * Claude, one shot. Returns null on any failure so the caller falls through to the
- * OpenAI-shaped providers below — an expired OAuth token looks like any other
- * failure here, which is the intended behaviour.
+ * Claude, one shot, through the local Claude Code CLI. Returns null on any failure
+ * so the caller falls through to the OpenAI-shaped providers below.
  *
- * `max_tokens` is well above what the JSON needs because adaptive thinking spends
- * part of the same budget; a tight cap truncates the object mid-field rather than
- * failing cleanly, and a truncated parse is worse than no parse.
+ * On a deployed build there is no `claude` binary, so this always returns null and
+ * Gemini does the parsing — which is exactly what the provider chain underneath is
+ * for, and why quick-add can afford this path when the plan route cannot.
  */
 async function askClaude(text: string, today: string, signal: AbortSignal): Promise<unknown> {
-  const client = new Anthropic({
-    authToken: process.env[CLAUDE.envKey],
-    defaultHeaders: { 'anthropic-beta': CLAUDE.oauthBeta },
+  const result = await askClaudeCli({
+    model: CLAUDE.model,
+    system: systemPrompt(today),
+    prompt: text,
+    signal,
   });
 
-  const response = await client.messages.create(
-    {
-      model: CLAUDE.model,
-      max_tokens: 4000,
-      system: systemPrompt(today),
-      messages: [{ role: 'user', content: text }],
-      output_config: { effort: CLAUDE.effort },
-    },
-    { signal },
-  );
-
-  // A safety decline is a legitimate outcome, not an exception. Fall through.
-  if (response.stop_reason === 'refusal') return null;
-
-  const parts = response.content
-    .filter((block): block is Anthropic.TextBlock => block.type === 'text')
-    .map((block) => block.text);
-
-  return parts.length > 0 ? extractJson(parts.join('')) : null;
+  return extractJson(result);
 }
 
 /** One provider, one shot. Returns null on any failure — the caller falls through. */
@@ -220,10 +197,12 @@ async function askProvider(
  */
 async function parse(text: string, today: string): Promise<{ draft: QuickAddDraft; parsed: boolean }> {
   const fallback = fallbackDraft(text, today);
-  const hasClaude = Boolean(process.env[CLAUDE.envKey]);
-  // `isProviderConfigured` only knows about Gemini and Groq, and it is shared with
-  // /ask — so ask it, but do not let it veto a Claude-only deployment.
-  if (!hasClaude && !isProviderConfigured()) return { draft: fallback, parsed: false };
+  // No env var says whether `claude` is on PATH, so the CLI is always attempted —
+  // when it is absent the spawn fails with ENOENT immediately, which costs nothing
+  // and is the deployed case. The old `isProviderConfigured()` early-return went
+  // with it: there is no longer anything knowable up front to short-circuit on, and
+  // the provider loop below already skips any provider whose key is unset, so a
+  // deployment with no keys at all still lands on the fallback draft.
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), PARSE_TIMEOUT_MS);
@@ -236,21 +215,19 @@ async function parse(text: string, today: string): Promise<{ draft: QuickAddDraf
   };
 
   try {
-    if (hasClaude) {
-      try {
-        const raw = await askClaude(text, today, controller.signal);
-        if (raw) return accept(raw);
-      } catch (error) {
-        // An expired OAuth token lands here as a 401 and is indistinguishable
-        // from any other failure, by design — log it and drop to the next
-        // provider rather than failing the request.
-        if (!controller.signal.aborted) {
-          console.error('career/quick-add: claude parse failed', error);
-          // `after` runs once the response has been sent, so the owner's alert
-          // costs the person typing nothing. The alert is throttled internally;
-          // calling it on every failure is the intended usage.
-          after(() => notifyClaudeParseFailure(error));
-        }
+    try {
+      const raw = await askClaude(text, today, controller.signal);
+      if (raw) return accept(raw);
+    } catch (error) {
+      // A missing binary is the expected state of every deployed build, not an
+      // incident. Alerting on it would mean an email about Vercel being Vercel,
+      // on a throttle, forever — so it drops to Gemini in silence.
+      if (!controller.signal.aborted && !isCliMissing(error)) {
+        console.error('career/quick-add: claude parse failed', error);
+        // `after` runs once the response has been sent, so the owner's alert
+        // costs the person typing nothing. The alert is throttled internally;
+        // calling it on every failure is the intended usage.
+        after(() => notifyClaudeParseFailure(error));
       }
     }
 
@@ -363,13 +340,16 @@ async function commit(draft: QuickAddDraft): Promise<{ kind: string; id: string 
 
 /* ------------------------------------------------------------------- routes */
 
-/** The goal picker's options. Admin-only, like everything else on this route. */
+/** The goal picker's options, and whether suggestions can be offered at all. */
 export async function GET() {
   const denied = await adminOnly();
   if (denied) return denied;
 
   try {
-    return Response.json({ ok: true, goals: await getAttachableGoals() });
+    // Both in parallel: the probe is a spawn, and there is no reason for the
+    // goal list to wait behind it.
+    const [goals, suggest] = await Promise.all([getAttachableGoals(), claudeCliAvailable()]);
+    return Response.json({ ok: true, goals, suggest });
   } catch (error) {
     console.error('career/quick-add: goal list failed', error);
     return Response.json({ ok: false, error: 'unavailable' }, { status: 503 });

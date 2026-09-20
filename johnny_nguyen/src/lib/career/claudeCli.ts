@@ -201,3 +201,26 @@ function run(
     child.stdin.end(stdin);
   });
 }
+
+/**
+ * Is there a `claude` on PATH at all?
+ *
+ * Resolved once per process and cached, because the answer cannot change inside
+ * a running server and because this is on the path of opening quick-add. It
+ * spawns `--version` rather than shelling out to `which`, so it answers the
+ * question that actually matters — can this process start the binary — on every
+ * platform, without a shell.
+ *
+ * Used to decide whether to *offer* a feature. It is never a security control:
+ * `adminOnly()` guards the route whatever this returns.
+ */
+let availability: Promise<boolean> | null = null;
+
+export function claudeCliAvailable(): Promise<boolean> {
+  availability ??= new Promise<boolean>((resolve) => {
+    const child = spawn('claude', ['--version'], { stdio: 'ignore', cwd: tmpdir() });
+    child.on('error', () => resolve(false));
+    child.on('close', (code) => resolve(code === 0));
+  });
+  return availability;
+}
