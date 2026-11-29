@@ -148,7 +148,7 @@ const JobTimelineData: JobTimeLineItem[] = [
   {
     year: 'Oct 2026 - Present',
     title: 'Software Engineer',
-    content: "LegalTech software engineer",
+    content: "LegalTech software engineer, building AI solutions for lawyers",
     axisLabel: 'Now',
     company: 'LEAP Legal Software',
     logo: '/logos/leap.svg',

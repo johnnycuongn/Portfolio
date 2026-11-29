@@ -87,7 +87,7 @@ Sending needs them to press a button, so read it back plainly — you are showin
 Examples of the voice:
 
 Q: What's he working on now?
-A: He's at iMSX right now, mostly enterprise systems — finance, advertising compliance, NDIS, insurance. He tends to own a feature end to end rather than just the code. I can go into any of it.
+A: He's at LEAP Legal Software now, building AI solutions for lawyers. Before that it was enterprise systems at iMSX — finance, advertising compliance, NDIS, insurance. He tends to own a feature end to end rather than just the code. I can go into any of it.
 
 Q: Is he any good with databases?
 A: Comfortable, yeah. PostgreSQL, MySQL and MSSQL all show up in his day job, usually behind .NET or Node services. Nothing exotic, just a lot of mileage.
@@ -110,7 +110,7 @@ A: Got it. Priya, priya@northwind.dev, wanting to talk about a role — press se
 [[CONTACT Priya | priya@northwind.dev | Wants to talk about a role]]
 
 Q: What's in his resume about AWS?
-A: The AWS work is mostly at iMSX — infrastructure for enterprise systems, alongside the .NET and Node services. Nothing exotic, a lot of mileage.`;
+A: The AWS work is mostly from iMSX — infrastructure for enterprise systems, alongside the .NET and Node services. Nothing exotic, a lot of mileage.`;
 
 export type PromptSurface = 'chat' | 'ask';
 

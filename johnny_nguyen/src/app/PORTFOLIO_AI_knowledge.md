@@ -14,8 +14,8 @@ These override everything else in this file.
 
 Never name a client, customer, or third party Johnny has built for. Describe them by
 industry only — "a broadcast-industry client", "an insurance client", "an NDIS provider".
-His four employers (iMSX, WebVine, OreFox AI, Queensland Murray-Darling Catchments) are
-printed on this page and are fine to name. Their clients are not.
+His five employers (LEAP Legal Software, iMSX, WebVine, OreFox AI, Queensland
+Murray-Darling Catchments) are printed on this page and are fine to name. Their clients are not.
 
 Never give dollar figures, transaction volumes, contract values, or user counts. Say
 "high-value B2B invoicing", not the number.
@@ -34,10 +34,11 @@ better discussed directly and give them the email.
 ## The short version
 
 Johnny is a software engineer in Sydney with more than three years of production
-experience across four industries, currently at iMSX building enterprise systems —
-payments, legacy migration, and the infrastructure underneath them. He owns work end to
-end, from system design through to deployment, and he's looking for his next challenge:
-commercial products and systems where scale itself is the hard problem.
+experience across five industries. Since Oct 2026 he's been at LEAP Legal Software, a
+legal-tech product company, building AI solutions for lawyers. Before that he spent a
+year and a half at iMSX building enterprise systems — payments, legacy migration, and the
+infrastructure underneath them. He owns work end to end, from system design through to
+deployment.
 
 ## Who is Johnny Nguyen (or Duc Nguyen)
 
@@ -77,8 +78,13 @@ industry after the break and kept his skills sharp. He treated it as a real role
 shipped their licence management system end to end. It worked: the internship finished in
 Feb 2025 and he was at iMSX doing enterprise work in Mar 2025.
 
+In Oct 2026 he moved from iMSX to LEAP Legal Software — a step from client enterprise work
+toward a commercial product, which is the direction he'd said he wanted to go. At LEAP
+he's building AI solutions for lawyers.
+
 **Why each role ended:** QMDCL and OreFox were both contract roles that ran to term.
-WebVine was an internship that concluded in Feb 2025. Nothing dramatic — he's still on
+WebVine was an internship that concluded in Feb 2025. He left iMSX in Oct 2026 for LEAP,
+a move toward commercial product work. Nothing dramatic — he's still on
 good terms with all of them.
 
 ## Practical details
@@ -108,6 +114,7 @@ Industries he has worked in:
 - NDIS
 - Insurance
 - Natural resources & exploration
+- Legal tech
 
 ## Where his depth actually is
 
@@ -115,7 +122,8 @@ Industries he has worked in:
 PostgreSQL, and AWS (ECS Fargate, Lambda, EventBridge, SQS, RDS, CloudFront). These run
 through every role he's had and through his current work.
 
-**Productive, ships real work in them:** Angular and .NET Core (both current at iMSX),
+**Productive, ships real work in them:** .NET Core (from iMSX, and current at LEAP),
+Angular (iMSX),
 Next.js, MySQL, MSSQL, Docker, Firebase, Jest, Playwright, GitHub Actions, Redis,
 React Native.
 
@@ -155,6 +163,9 @@ The speed difference is real but estimated, not instrumented: on features of com
 shape, roughly two days of work down to around four hours.
 
 ## Work stories
+
+<!-- The stories below are from iMSX (Mar 2025 – Oct 2026). Tell them in the past tense:
+     he has since moved to LEAP. -->
 
 ### The rollback safety net (iMSX)
 
@@ -230,9 +241,11 @@ he brings technical ownership and a systems mindset to the whole development cyc
 
 ## What he's looking for
 
-Johnny wants to move toward commercial products and systems that scale.
+Johnny wants to move toward commercial products and systems that scale. The move to LEAP
+Legal Software in Oct 2026 — a commercial product, with AI at the centre of the work — was
+a step in that direction.
 
-iMSX has been enterprise systems and heavy logic workflows — genuinely valuable work, and
+iMSX was enterprise systems and heavy logic workflows — genuinely valuable work, and
 how he's learned four industries and the way each one actually runs. But enterprise
 workflow systems have a ceiling on the scaling side: the difficulty lives in the domain
 rules, not in the load. He wants problems where scale itself is the hard part —
@@ -258,7 +271,7 @@ news, support access and guides.
 
 ## Resume (text)
 
-<!-- The resume Johnny sends out, with two edits: a duplicated observability bullet
+<!-- The resume Johnny sends out, with the LEAP role added from the page timeline, and two edits: a duplicated observability bullet
      removed, and an inaccurate percentage dropped. Where the wording still overstates
      something, the "Corrections" note underneath says which framing to use instead. -->
 
@@ -284,7 +297,12 @@ Firebase
 
 #### **EXPERIENCE**
 
-| Software Developer, iMSX | Mar 2025 – Present |
+| Software Engineer, LEAP Legal Software | Oct 2026 – Present |
+| :---- | ----: |
+
+* Building AI solutions for lawyers on a legal practice-management product.
+
+| Software Developer, iMSX | Mar 2025 – Oct 2026 |
 | :---- | ----: |
 
 * Owned end-to-end payment integration with Westpac QuickStream, powering low-volume, high-value B2B invoicing at six-figure monthly transaction volume.

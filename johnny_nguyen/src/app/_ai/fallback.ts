@@ -50,8 +50,10 @@ export const FALLBACK_ANSWERS: FallbackAnswer[] = [
   },
   {
     id: 'now',
-    triggers: ['now', 'currently', 'current', 'imsx', 'these days', 'working on', 'latest'],
-    answer: `He's at ${current.company} as a ${current.title.toLowerCase()} — enterprise systems across finance, advertising compliance, NDIS and insurance, owned end to end. I can go into any of it.`,
+    triggers: ['now', 'currently', 'current', 'leap', 'these days', 'working on', 'latest'],
+    // Company and title come from the data; the sentence after the dash is
+    // hand-written for the current role, so change it with the job.
+    answer: `He's at ${current.company} as a ${current.title.toLowerCase()}, building AI solutions for lawyers. Before that, enterprise systems at ${TimelineData[1].company} — finance, advertising compliance, NDIS and insurance. I can go into any of it.`,
     action: { label: current.company, href: current.link },
   },
   {

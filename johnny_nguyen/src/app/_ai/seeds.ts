@@ -13,7 +13,7 @@ export const SEED_ENTRIES: CacheEntry[] = [
     phrasings: ['who is johnny', 'tell me about johnny', 'who is he', 'tell me about him', 'introduce johnny', 'who is duc nguyen'],
     keywords: ['who', 'about', 'introduce', 'background', 'himself'],
     format: 'editorial',
-    answer: `Software engineer who owns things end to end.\n- 3 years shipping production systems\n- finance, advertising compliance, NDIS, insurance\n- based in Sydney, currently at iMSX`,
+    answer: `Software engineer who owns things end to end.\n- 3 years shipping production systems\n- finance, advertising compliance, NDIS, insurance\n- based in Sydney, currently at LEAP Legal Software`,
     recap: 'Asked who Johnny is; software engineer, end-to-end, Sydney.',
   }),
   seed({
@@ -70,10 +70,10 @@ export const SEED_ENTRIES: CacheEntry[] = [
   seed({
     id: 'current-role',
     phrasings: ['whats he doing now', 'what does he do now', 'his current role', 'where does he work now', 'what is he working on now', 'current job'],
-    keywords: ['current', 'role', 'now', 'working', 'job', 'imsx'],
+    keywords: ['current', 'role', 'now', 'working', 'job', 'leap'],
     format: 'editorial',
-    answer: `Currently at iMSX, enterprise systems.\n- finance, advertising compliance, NDIS, insurance\n- owns features end to end, from build to deploy`,
-    recap: 'Asked about his current role; iMSX, enterprise systems, end to end.',
+    answer: `Currently at LEAP Legal Software.\n- building AI solutions for lawyers\n- before that, enterprise systems at iMSX\n- owns features end to end, from build to deploy`,
+    recap: 'Asked about his current role; LEAP Legal Software, AI for lawyers.',
   }),
   seed({
     id: 'databases',
