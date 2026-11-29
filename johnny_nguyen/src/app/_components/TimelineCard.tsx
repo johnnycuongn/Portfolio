@@ -1,6 +1,7 @@
 'use client'
 
 import { motion, useAnimation } from 'motion/react';
+import Image from 'next/image';
 import { FC, memo, RefObject } from 'react';
 import { FiExternalLink } from 'react-icons/fi';
 import { JobTimeLineItem } from '../PORTFOLIO';
@@ -115,18 +116,41 @@ const TimelineCard: FC<TimelineCardProps> = memo(({ job, className, dimmed, inde
           aria-label={`${job.title} at ${job.company}`}
         ></a>
 
-        <span className="text-sm text-gray-400">{job.year}</span>
+        {/*
+          The logo sits beside the year and title rather than above them: the
+          two text lines are taller than the tile, so it adds no height — line
+          mode's cards are a fixed 17rem and have none to spare. The white tile
+          is there because most of these marks are drawn for a light ground
+          (iMSX's navy link and QMDCL's black dots vanish on slate-800).
+          `unoptimized` serves the file as-is: two of them are SVGs, which the
+          image optimizer refuses, and the PNGs are already sized for 3x.
+        */}
+        <div className="flex items-start gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white p-1.5">
+            <Image
+              src={job.logo}
+              alt=""
+              width={32}
+              height={32}
+              unoptimized
+              className="h-full w-full object-contain"
+            />
+          </span>
+          <div className="min-w-0">
+            <span className="text-sm text-gray-400">{job.year}</span>
 
-        <h3 className="mt-1 text-xl text-white transition-colors group-hover/item:text-teal-300">
-          {job.title} • {job.company}
-          <motion.span
-            className="ml-2 inline-block align-middle"
-            animate={controls}
-            initial={{ x: 0, y: 0, opacity: 1 }}
-          >
-            <FiExternalLink />
-          </motion.span>
-        </h3>
+            <h3 className="mt-1 text-xl text-white transition-colors group-hover/item:text-teal-300">
+              {job.title} • {job.company}
+              <motion.span
+                className="ml-2 inline-block align-middle"
+                animate={controls}
+                initial={{ x: 0, y: 0, opacity: 1 }}
+              >
+                <FiExternalLink />
+              </motion.span>
+            </h3>
+          </div>
+        </div>
 
         <p className={
           'mt-3 min-h-0 text-base leading-7 text-gray-300 transition-colors group-hover/item:text-white ' +

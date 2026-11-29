@@ -138,6 +138,8 @@ interface JobTimeLineItem {
   axisLabel?: string;
   title: string;
   company: string;
+  /** Company logo under /public — square marks read best at card size. */
+  logo: string;
   content: string;
   link: string;
   stacks: string[];
@@ -149,7 +151,8 @@ const JobTimelineData: JobTimeLineItem[] = [
     content: "LegalTech software engineer",
     axisLabel: 'Now',
     company: 'LEAP Legal Software',
-    link: 'https://imsx.com.au/',
+    logo: '/logos/leap.svg',
+    link: 'https://www.leaplegalsoftware.com/au/',
     stacks: ['Typescript', 'Svelte', 'JavaScript', 'Claude', 'Codex', 'AWS', '.NET Core', 'PostgreSQL', 'Docker'],
   },
   {
@@ -158,6 +161,7 @@ const JobTimelineData: JobTimeLineItem[] = [
     content: "Worked on enterprise systems across various industry sectors, including finance, advertising compliance, NDIS and insurance. Owned the development of new features, infrastructure, and solutions end-to-end.",
     axisLabel: 'Now',
     company: 'iMSX',
+    logo: '/logos/imsx.png',
     link: 'https://imsx.com.au/',
     stacks: ['Typescript', 'AWS', 'Angular', '.NET Core', 'PostgreSQL', 'MySQL', 'MSSQL', 'Docker'],
   },
@@ -167,6 +171,7 @@ const JobTimelineData: JobTimeLineItem[] = [
     content: "Built and managed a License Management System from the ground up, used to administer SharePoint licenses for 20+ clients.",
     axisLabel: '2024–25',
     company: 'WebVine',
+    logo: '/logos/webvine.svg',
     link: 'https://webvine.com.au/',
     stacks: ['React', 'Next.js', 'Typescript', 'TailwindCSS', '.NET Core', 'Sharepoint SPFx', 'Azure'],
   },
@@ -175,6 +180,7 @@ const JobTimelineData: JobTimeLineItem[] = [
     title: 'Junior Software Engineer',
     axisLabel: '2023',
     company: 'OreFox AI',
+    logo: '/logos/orefox.png',
     content: 'Worked closely with senior engineers to improve the Orefox GeoDesk platform and build new apps, owning advanced features including the Scrum Board, Geological Map, Marketplace, and Geologist Chat platform."',
     link: 'https://orefox.com/',
     stacks: ['React', 'Typescript', 'jQuery', 'Django', 'PostgreSQL', 'GeoDjango', 'AWS'],
@@ -184,6 +190,7 @@ const JobTimelineData: JobTimeLineItem[] = [
     title: 'Software Engineer',
     axisLabel: '2022',
     company: 'Queensland Murray Darling Catchment',
+    logo: '/logos/qmdcl.png',
     link: 'https://qmdcl.org.au/',
     content: 'Led the development of Water Quality Monitoring platforms, built a new mobile app for river rangers to collect water data in offline mode, migrated from Excel to admin platform for data visualisation and analytics.',
     stacks: ['React', 'React Native','Typescript', 'Node.js', 'Material UI', 'Firebase']
