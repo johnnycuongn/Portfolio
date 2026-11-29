@@ -12,7 +12,7 @@ This is a career ledger, not a to-do app. The forward half plans learning; the b
 
 - **One master table, many views.** Every unit of work is a row in one place. The dashboard, the achievement log and the competency matrix are all filtered views of it, never separate systems to keep in sync.
 - **Three levels, no deeper.** Goal → Objective → Milestone. Anything wanting a fourth level means the goal is too big.
-- **Nothing is deleted.** Completing a milestone moves it, never removes it. Dropping a goal archives it with a reason.
+- **Nothing you did is deleted.** Completing a milestone moves it, never removes it. Dropping a goal archives it with a reason, and that reason is the point of keeping the row. Delete exists, but only for the other kind of row — the goal typed twice, the milestone a generated plan invented, the intention you never acted on. It is admin-only, it asks twice and names what goes with it, and there is no undo.
 - **Adding takes under ten seconds.** If capture has friction, the dashboard goes stale in three weeks and the whole thing is dead.
 - **No gamification.** No streaks, points or badges. Progress bars and dates only.
 

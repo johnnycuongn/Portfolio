@@ -43,3 +43,7 @@ next-env.d.ts
 
 # superpowers brainstorm mockups
 .superpowers/
+desktop/dist
+
+# electron-builder output
+/release/

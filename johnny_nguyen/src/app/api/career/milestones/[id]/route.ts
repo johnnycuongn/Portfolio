@@ -23,7 +23,17 @@ export const dynamic = 'force-dynamic';
  *      touches comes back in the undo steps, so one click of Undo puts the
  *      whole thing back — not just the milestone row.
  *
- * No DELETE: completing a milestone moves it, it never removes it.
+ * Archiving and deleting, and why they are two different things:
+ *
+ *   - `archivedAt` puts a row out of sight without destroying it. It is a date
+ *     column, not a status, so an archived milestone is still `done` and still
+ *     holds the evidence that made it done. Every read that feeds a screen
+ *     filters `archived_at is null`; the row itself never goes anywhere.
+ *   - DELETE removes it, and is refused once the milestone has been reached,
+ *     because its evidence is what the record is made of. Reopen it first, or
+ *     archive it. Deleting one does NOT delete its tasks:
+ *     `tasks.milestone_id` is ON DELETE SET NULL, so they come back up a level
+ *     and belong to the goal itself.
  */
 
 /* --- route preamble: duplicated across the career routes, see goals/route.ts --- */
@@ -128,6 +138,7 @@ function undoFor(
 
 const MILESTONE_COLUMNS = [
   'title',
+  'archivedAt',
   'sortOrder',
   'status',
   'competencyId',
@@ -192,6 +203,9 @@ export async function PATCH(
     if (has(body, 'evidenceUrl')) patch.evidenceUrl = optText(body, 'evidenceUrl', 1000) ?? null;
     if (has(body, 'evidenceNote')) patch.evidenceNote = optText(body, 'evidenceNote', 2000) ?? null;
     if (has(body, 'targetDate')) patch.targetDate = optIso(body, 'targetDate') ?? null;
+    // Orthogonal to status on purpose: archiving a reached milestone leaves it
+    // done, keeps its evidence, and keeps satisfying the CHECK behind it.
+    if (has(body, 'archivedAt')) patch.archivedAt = optIso(body, 'archivedAt') ?? null;
 
     const status = optOneOf(body, 'status', isItemStatus);
     const nextStatus = status ?? before.status;
@@ -289,5 +303,60 @@ export async function PATCH(
     });
   } catch (error) {
     return caught(error, 'api/career/milestones/[id] PATCH');
+  }
+}
+
+/* ------------------------------------------------------------------- DELETE */
+
+/**
+ * Remove a milestone, once it is clear that is what you mean.
+ *
+ * This route used to refuse every delete on the grounds that a reached milestone
+ * is evidence. That reasoning still holds for a reached one and is enforced
+ * below — but it never applied to the other kind. A milestone that has not been
+ * reached records nothing except an intention you have since changed your mind
+ * about, and the plan generator now writes three to five of them in a single
+ * commit. Without this, a generated plan you did not like was permanent.
+ *
+ * Its tasks are not deleted with it. `tasks.milestone_id` is ON DELETE SET NULL,
+ * so they come back up a level and belong to the goal itself — exactly where a
+ * task added before any milestone existed already lives. They are counted before
+ * the delete, because afterwards there is nothing left to ask.
+ */
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+): Promise<Response> {
+  const denied = await adminOnly();
+  if (denied) return denied;
+
+  try {
+    const { id } = await context.params;
+
+    const [before] = await db.select().from(milestones).where(eq(milestones.id, id)).limit(1);
+    if (!before) return fail(404, 'not_found', 'No milestone with that id.');
+
+    if (before.status === 'done') {
+      return fail(
+        409,
+        'reached_not_deletable',
+        'This milestone has been reached, and the evidence on it is part of the record. Archive it to put it out of sight, or reopen it first if you really do mean to delete it.',
+      );
+    }
+
+    const released = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(eq(tasks.milestoneId, id));
+
+    await db.delete(milestones).where(eq(milestones.id, id));
+
+    revalidateCareer();
+
+    // No undo step. Every other write on this route is a reversible PATCH; this
+    // one is not, which is why the client asks twice before sending it.
+    return Response.json({ ok: true, deleted: before, releasedTasks: released.length });
+  } catch (error) {
+    return caught(error, 'api/career/milestones/[id] DELETE');
   }
 }

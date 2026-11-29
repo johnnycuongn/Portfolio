@@ -8,19 +8,13 @@
  * render and the click looks ignored. With one, the swap happens immediately and
  * the data streams in behind it.
  *
- * `<TopBar />` is here rather than inherited because the career layout deliberately
- * does not render it (see `career/layout.tsx`). Repeating it keeps the navigation
- * fixed across the swap, so the tab you just clicked is already active.
+ * The nav is deliberately absent. It is rendered once by `CareerChrome`, outside
+ * every route's boundary, so it is already on screen and already marking the tab
+ * you just clicked; mounting one here would draw a second.
  */
 
 import ScreenSkeleton from '@/app/career/_components/ScreenSkeleton';
-import TopBar from '@/app/career/_components/TopBar';
 
 export default function Loading() {
-  return (
-    <>
-      <TopBar />
-      <ScreenSkeleton />
-    </>
-  );
+  return <ScreenSkeleton />;
 }

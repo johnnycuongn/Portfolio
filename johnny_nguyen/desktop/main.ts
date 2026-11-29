@@ -3,7 +3,7 @@
  *
  * What this app *is* matters for reading the rest of the file: it is not a port of
  * the career dashboard, it is the existing Next app running on a loopback port
- * inside a native window. The reason it exists at all is that the ledger's Claude
+ * inside a native window. The reason it exists at all is that the dashboard's Claude
  * features shell out to the local `claude` CLI (see `src/lib/career/claudeCli.ts`),
  * and there is no `claude` binary on Vercel — localhost is the only place the app is
  * fully capable. So this process boots a server, points a window at it, and adds the
@@ -118,7 +118,8 @@ function createMainWindow(handle: ServerHandle): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
-    title: 'Ledger',
+    title: 'Career Dashboard',
+    icon: iconPath('icon.png'),
     // Held back until the first paint. Electron shows a white rectangle the instant
     // a window is created, and on a cold `next dev` the first compile of /career can
     // take fifteen seconds — which would be fifteen seconds of exactly the blank
@@ -127,8 +128,43 @@ function createMainWindow(handle: ServerHandle): BrowserWindow {
     webPreferences: rendererPreferences(),
   });
 
-  win.once('ready-to-show', () => win.show());
+  // `ready-to-show` is the right *preferred* signal — it fires on the first paint,
+  // so the window never appears as a white rectangle. It is not a reliable one:
+  // Electron documents it as not always emitted, and it was observed silently never
+  // firing here with `sandbox: true`, leaving a running app with a menu bar, a live
+  // renderer, and no window anywhere on screen. That failure is indistinguishable
+  // from a crash, which makes it worse than the blank rectangle it was avoiding.
+  //
+  // So the paint signal is the preference, not the contract. `did-finish-load`
+  // catches a lost paint, a timer catches both being lost, and a failed load shows
+  // the window anyway — an error page you can read beats an app that appears dead.
+  // Whichever arrives first wins; `reveal` is idempotent.
+  let shown = false;
+  let fallback: ReturnType<typeof setTimeout> | null = null;
+
+  const reveal = (why: string) => {
+    if (shown || win.isDestroyed()) return;
+    shown = true;
+    if (fallback) clearTimeout(fallback);
+    win.show();
+    console.log(`[career-dashboard] main window shown (${why})`);
+  };
+
+  // Longer than the ~15s a cold `next dev` spends compiling /career, so this only
+  // ever fires when both real signals are genuinely lost.
+  fallback = setTimeout(() => reveal('fallback timer'), 25_000);
+
+  win.once('ready-to-show', () => reveal('ready-to-show'));
+  win.webContents.once('did-finish-load', () => reveal('did-finish-load'));
+  win.webContents.on('did-fail-load', (_event, code, description, url) => {
+    // -3 is ERR_ABORTED, which a client-side navigation raises routinely.
+    if (code === -3) return;
+    console.error(`[career-dashboard] could not load ${url}: ${description} (${code})`);
+    reveal('did-fail-load');
+  });
+
   win.on('closed', () => {
+    if (fallback) clearTimeout(fallback);
     mainWindow = null;
   });
 
@@ -152,11 +188,28 @@ function showCapture(): void {
   if (!serverHandle) return;
 
   if (!captureWindow || captureWindow.isDestroyed()) {
+    // 560x150 was the original size and it was wrong twice over, because it was
+    // chosen for a Spotlight-style one-line capture bar and `QuickAdd` is not one.
+    //
+    // Width: `QuickAdd`'s dialog is `sm:max-w-[620px]`, and Tailwind's `sm:` starts
+    // at 640px. At 560 the whole dialog fell below its own breakpoint and rendered
+    // in the *phone* layout — a bottom-anchored sheet with a rounded top edge,
+    // glued into a frameless box. 680 clears the breakpoint and gets the desktop
+    // card the component was designed as, with a little room either side.
+    //
+    // Height: capture is two phases. Typing is one line; confirming is a form of
+    // eighteen fields. The dialog is `max-h-[92dvh]`, so at 150px it had 138px to
+    // put all eighteen in and scrolled inside a slot the size of a text box. 640
+    // gives the `sm:max-h-[82vh]` card its full height with the 9vh top inset.
+    //
+    // Resizable, because a fixed guess is what caused this in the first place.
     captureWindow = new BrowserWindow({
-      width: 560,
-      height: 150,
+      width: 680,
+      height: 640,
+      minWidth: 640,
+      minHeight: 240,
       frame: false,
-      resizable: false,
+      resizable: true,
       alwaysOnTop: true,
       // It is a panel, not a document. It should not collect a Dock icon or an
       // entry in the window cycler.
@@ -200,21 +253,46 @@ function showMain(): void {
 
 /* ---------------------------------------------------------------------- tray */
 
+/**
+ * Resolve a file in `desktop/icon/`.
+ *
+ * The icons sit beside `desktop/dist/` rather than inside it because
+ * `desktop/tsconfig.json` compiles `*.ts` and copies nothing else — so anything the
+ * shell loads at runtime is found relative to the compiled file's *parent*, not its
+ * own directory. Get this wrong and `createFromPath` returns an empty image rather
+ * than throwing, which is the quiet kind of failure this file exists to avoid.
+ */
+function iconPath(file: string): string {
+  return path.join(__dirname, '..', 'icon', file);
+}
+
 function createTray(): void {
   if (tray) return;
 
-  // TODO: ship a real template image (a 16×16 @1x/@2x `…Template.png`, so macOS
-  // inverts it correctly in dark and light menu bars) and load it here. Until then
-  // an empty image plus a text title, because a tray created from an empty image and
-  // given no title is genuinely invisible on macOS — the item exists, takes up menu
-  // bar space and answers clicks, and there is nothing to click on.
-  tray = new Tray(nativeImage.createEmpty());
-  tray.setTitle('◆');
-  tray.setToolTip('Ledger');
+  // A *template* image: black pixels and an alpha channel, which macOS recolours to
+  // suit the menu bar instead of drawing literally. The `Template` suffix in the
+  // filename is the entire opt-in — AppKit keys off that exact word, and `@2x` beside
+  // it is how the Retina variant is found. Rename either and the mark becomes a black
+  // smudge, invisible against a dark menu bar.
+  const image = nativeImage.createFromPath(iconPath('trayTemplate.png'));
+  image.setTemplateImage(true);
+
+  tray = new Tray(image);
+
+  // `createFromPath` answers a missing or unreadable file with an empty image, not an
+  // error. An empty image with no title is a genuinely invisible tray item: it exists,
+  // it occupies menu bar space, it answers clicks, and there is nothing to click on.
+  // So a lost icon degrades to the text mark rather than to nothing.
+  if (image.isEmpty()) {
+    console.warn(`[career-dashboard] tray icon missing at ${iconPath('trayTemplate.png')}`);
+    tray.setTitle('\u25c6');
+  }
+
+  tray.setToolTip('Career Dashboard');
 
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Open Ledger', click: () => showMain() },
+      { label: 'Open Career Dashboard', click: () => showMain() },
       { label: 'Quick capture', accelerator: 'Alt+Space', click: () => showCapture() },
       { type: 'separator' },
       { label: 'Quit', role: 'quit' },
@@ -234,7 +312,7 @@ function createTray(): void {
  * why, instead of a shrug).
  */
 function reportBootFailure(error: unknown): void {
-  const title = 'Ledger could not start';
+  const title = 'Career Dashboard could not start';
 
   if (error instanceof ServerBootError) {
     if (error.tried && error.tried.length > 0) {
@@ -311,7 +389,7 @@ function onServerExit(handle: ServerHandle, code: number | null): void {
     buttons: ['Restart', 'Quit'],
     defaultId: 0,
     cancelId: 1,
-    message: 'The Ledger server stopped.',
+    message: 'The Career Dashboard server stopped.',
     detail:
       code === null
         ? 'It was terminated by a signal. Nothing in the app will load until it is back.'
@@ -325,6 +403,12 @@ function onServerExit(handle: ServerHandle, code: number | null): void {
 /* ----------------------------------------------------------------- lifecycle */
 
 void app.whenReady().then(async () => {
+  // The Dock icon, for a run that has no app bundle to read one from. A packaged
+  // build gets this from `build.icon` in `package.json` and never reaches here, but
+  // `npm run desktop:dev` runs inside Electron's own bundle — so without this line
+  // the dashboard sits in the Dock wearing Electron's default atom.
+  app.dock?.setIcon(iconPath('icon.png'));
+
   // Without this there is no menu at all, and therefore no Cmd+C, Cmd+V, Cmd+A,
   // Cmd+Q, Cmd+W or Cmd+R. See `menu.ts` — it is the least obvious and most
   // load-bearing line in this file.
@@ -346,11 +430,11 @@ void app.whenReady().then(async () => {
   createTray();
 
   // ⌥Space is a popular chord — Spotlight replacements in particular tend to want
-  // it. Losing it is a degraded app, not a broken one: the tray item and the Ledger
+  // it. Losing it is a degraded app, not a broken one: the tray item and the app
   // menu both still open the panel. So this logs and carries on rather than failing
   // the launch over a keyboard shortcut.
   if (!globalShortcut.register('Alt+Space', showCapture)) {
-    console.warn('[ledger] ⌥Space is already taken; use the tray or the Ledger menu.');
+    console.warn('[career-dashboard] ⌥Space is already taken; use the tray or the app menu.');
   }
 });
 

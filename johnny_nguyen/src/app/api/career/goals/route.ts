@@ -322,8 +322,10 @@ export async function POST(request: Request): Promise<Response> {
       .returning();
 
     revalidateCareer();
-    // No undo on a create: nothing is ever deleted, so the inverse of "add a
-    // goal" would be a lie. Getting it wrong is a one-field edit instead.
+    // No undo on a create, even though DELETE now exists: undoing an add would
+    // destroy the row, and every delete in this app is a decision taken twice on
+    // purpose rather than one tucked behind a toast. Getting a new goal wrong is
+    // a one-field edit. Getting it wrong is a one-field edit instead.
     return Response.json({ ok: true, goal }, { status: 201 });
   } catch (error) {
     return caught(error, 'api/career/goals POST');

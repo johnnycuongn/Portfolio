@@ -145,6 +145,20 @@ export const milestones = pgTable(
     /** Optional, for its own timeline marker. Goals never store one. */
     targetDate: date('target_date'),
     completedAt: date('completed_at'),
+    /**
+     * Set when this row is put out of sight without being destroyed.
+     *
+     * Deliberately a date column rather than a sixth `status`. Archiving is
+     * orthogonal to progress: a milestone that was reached is still `done` and
+     * still holds its evidence after it is archived, and the
+     * `milestones_done_needs_evidence` CHECK keeps applying to it. Folding this
+     * into `status` would have meant losing one of those facts to record the
+     * other.
+     *
+     * Every read that feeds a screen filters on `is null`. Nothing else does, so
+     * the row stays in the database and stays restorable.
+     */
+    archivedAt: date('archived_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -182,6 +196,8 @@ export const tasks = pgTable(
     effort: text('effort').notNull().default('M'),
     startedOn: date('started_on'),
     completedAt: date('completed_at'),
+    /** Same as the milestone column above: out of sight, not destroyed. */
+    archivedAt: date('archived_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

@@ -30,7 +30,7 @@ const STATE_KEY = 'career/claude-alert';
 const ENDPOINT = 'https://api.resend.com/emails';
 
 /** Resend's shared sender — no domain, no DNS. Mirrors `_contact/mailer.ts`. */
-const FROM = 'Ledger <onboarding@resend.dev>';
+const FROM = 'Career Dashboard <onboarding@resend.dev>';
 const TIMEOUT_MS = 10_000;
 
 /**
@@ -144,13 +144,17 @@ export async function notifyClaudeParseFailure(error: unknown): Promise<void> {
     'Quick-add still works — the fallback parses the same text slightly less well,',
     'and the form still opens either way. Nothing is broken for a visitor.',
     '',
-    'If this is an expired token, replace it:',
-    '  1. Mint a new one on your machine',
-    '  2. python3 .../put_secret.py ANTHROPIC_AUTH_TOKEN',
-    '  3. Push it to Vercel and redeploy',
+    'The Claude leg runs through the local `claude` CLI, not the HTTP API, because',
+    'the subscription OAuth token is scoped to Claude Code and is refused when this',
+    'app calls /v1/messages with it directly. So:',
     '',
-    'A console API key (sk-ant-...) does not expire and would stop these emails',
-    'for good — it goes in ANTHROPIC_API_KEY instead, with the beta header dropped.',
+    '  - On the laptop: check `claude` still runs and is still logged in.',
+    '  - On Vercel: there is no CLI, and a missing one is silent by design. If this',
+    '    email came from a deployed build, something else failed — read the error above.',
+    '',
+    'To get Claude parsing in production, the app needs a console API key',
+    '(sk-ant-api03-...) in ANTHROPIC_API_KEY and an HTTP path that sends it as',
+    'x-api-key with no beta header. That path does not exist yet.',
     '',
     `No further email about this for ${QUIET_HOURS} hours.`,
   ]
@@ -171,7 +175,7 @@ export async function notifyClaudeParseFailure(error: unknown): Promise<void> {
       body: JSON.stringify({
         from: FROM,
         to: [to],
-        subject: 'Ledger: quick-add fell back to Gemini',
+        subject: 'Career Dashboard: quick-add fell back to Gemini',
         text: body,
       }),
     });

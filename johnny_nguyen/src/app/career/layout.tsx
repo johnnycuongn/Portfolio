@@ -12,16 +12,20 @@
  *      colour. The choice is per-viewer and lives in localStorage, not the
  *      database: the read-only tree has no write path, so a visitor reading a
  *      shared link can still pick a theme.
- *   3. **The chrome provider.** Edit-layout mode and the undo toast, so the top
- *      bar and the panels several screens down can talk to each other.
+ *   3. **The chrome provider.** The side nav, edit-layout mode and the undo toast,
+ *      so the nav and the panels several screens down can talk to each other.
  *   4. **noindex.** The read-only tree is link-shareable, not search-indexable —
  *      the point is a URL you can hand to a manager, not a page Google holds a
  *      copy of. `robots.ts` says the same thing at the crawler level; this is the
  *      header that travels with the page itself.
  *
- * Deliberately no top bar here: `/career/admin` shows the code gate before it
- * shows anything else, and a gate with a navigation bar above it reads like a
- * half-open door. Every screen renders `<TopBar />` itself.
+ * The navigation is not rendered here but one level down, inside `CareerChrome`.
+ * It has to be somewhere shared — the sidebar is fixed, so the content offset that
+ * clears it can only be owned by a wrapper every screen passes through — and the
+ * chrome is the only shared thing that knows *both* facts the decision needs: the
+ * admin session and the current path. `/career/admin` shows the code gate before it
+ * shows anything else, and a gate with navigation beside it reads like a half-open
+ * door, so the chrome renders neither nav nor offset for that one case.
  */
 
 import type { Metadata } from 'next';
@@ -47,7 +51,7 @@ const archivo = Archivo({
 });
 
 export const metadata: Metadata = {
-  title: 'Ledger',
+  title: 'Career Dashboard',
   description: 'A career ledger — what I am learning, how far along, and what I have finished.',
   robots: { index: false, follow: false },
 };

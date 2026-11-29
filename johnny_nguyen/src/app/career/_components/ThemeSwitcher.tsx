@@ -17,7 +17,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { applyTheme, readStoredTheme, systemTheme, THEMES, type ThemeId } from './theme';
 
-export default function ThemeSwitcher() {
+export default function ThemeSwitcher({
+  variant = 'pill',
+}: {
+  /**
+   * 'pill'    — the rounded-full swatch button, sized for a horizontal bar.
+   * 'sidebar' — a full-width nav row, so the swatch lands in the same 17px icon
+   *             gutter as the links above it and the labels share a left edge.
+   */
+  variant?: 'pill' | 'sidebar';
+}) {
+  const sidebar = variant === 'sidebar';
   const [mounted, setMounted] = useState(false);
   const [theme, setTheme] = useState<ThemeId>('graphite');
   const [open, setOpen] = useState(false);
@@ -65,7 +75,7 @@ export default function ThemeSwitcher() {
   return (
     <div ref={rootRef} className="relative">
       {/*
-        On a phone this collapses to the swatch alone, which drew a 38x36 pill —
+        In the pill, on a phone this collapses to the swatch alone, which drew a 38x36 pill —
         a target you miss. A `min-h`/`min-w` of 44 grows the target without
         touching the padding or the border radius, so the pill becomes a 44px
         circle beside the 44px Quick add button rather than a size of its own,
@@ -79,23 +89,56 @@ export default function ThemeSwitcher() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={mounted ? `Theme: ${current.name}. Change theme` : 'Change theme'}
-        className="flex h-9 min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-full border border-rule px-2.5 text-[12px] text-ink-muted transition-colors hover:border-rule-strong hover:text-ink sm:px-3"
+        className={
+          sidebar
+            ? // Every measurement here is a nav row's, not a control's: the swatch
+              // takes the icon gutter's 17px so the label sits on the same left edge
+              // as Dashboard / Master table, and the row carries no border, because
+              // an outline among borderless links would read as the active one.
+              //
+              // The touch floor is conditional because this block renders twice: in
+              // the mobile drawer it is hit with a finger and needs the 44px, but in
+              // the desktop aside it is a pointer target, and an unconditional
+              // min-height would hold it at 44 while the nav rows above sat at the
+              // h-10 40 — the one row in the column out of step.
+              'flex h-10 min-h-[44px] w-full items-center gap-3 rounded-lg px-3 text-[14px] text-ink-muted transition-colors hover:bg-surface hover:text-ink lg:min-h-0'
+            : 'flex h-9 min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-full border border-rule px-2.5 text-[12px] text-ink-muted transition-colors hover:border-rule-strong hover:text-ink sm:px-3'
+        }
       >
-        <Swatch meta={current} muted={!mounted} />
-        <span className="hidden sm:inline">{mounted ? current.name : 'Theme'}</span>
+        <Swatch meta={current} muted={!mounted} size={sidebar ? 'h-[17px] w-[17px]' : undefined} />
+        {sidebar ? (
+          // The sidebar is always 240px wide, so the label never needs hiding — and
+          // it stays the word "Theme" rather than the theme's name, because a nav
+          // column reads as a list of destinations, not of current values. The name
+          // is still in the aria-label for anyone who cannot see the swatch.
+          <span>Theme</span>
+        ) : (
+          <span className="hidden sm:inline">{mounted ? current.name : 'Theme'}</span>
+        )}
       </button>
 
+      {/*
+        In the sidebar the trigger is the last row of a left-hand column: there is
+        no room below it and nothing to its left, so the menu hangs off the top of
+        the button and grows rightward over the content pane. The transform origin
+        follows to that same bottom-left corner, or the scale-in appears to drift
+        away from the row it belongs to.
+      */}
       <AnimatePresence>
         {open ? (
           <motion.div
             role="menu"
             aria-label="Theme"
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: sidebar ? 4 : -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: sidebar ? 4 : -4, scale: 0.98 }}
             transition={{ duration: 0.14, ease: 'easeOut' }}
-            style={{ transformOrigin: 'top right' }}
-            className="absolute right-0 z-50 mt-2 w-[232px] overflow-hidden rounded-[10px] border border-rule bg-surface shadow-panel"
+            style={{ transformOrigin: sidebar ? 'bottom left' : 'top right' }}
+            className={
+              sidebar
+                ? 'absolute bottom-full left-0 z-50 mb-2 w-[232px] overflow-hidden rounded-[10px] border border-rule bg-surface shadow-panel'
+                : 'absolute right-0 z-50 mt-2 w-[232px] overflow-hidden rounded-[10px] border border-rule bg-surface shadow-panel'
+            }
           >
             {THEMES.map((meta) => {
               const active = meta.id === theme;
@@ -138,12 +181,25 @@ export default function ThemeSwitcher() {
   );
 }
 
-/** Ground with the signal laid over it — the two decisions a theme makes. */
-function Swatch({ meta, muted = false }: { meta: (typeof THEMES)[number]; muted?: boolean }) {
+/**
+ * Ground with the signal laid over it — the two decisions a theme makes.
+ *
+ * `size` exists only so the sidebar can grow it to the nav's 17px icon box; every
+ * other caller keeps the 16px the pill and the menu rows were measured against.
+ */
+function Swatch({
+  meta,
+  muted = false,
+  size = 'h-4 w-4',
+}: {
+  meta: (typeof THEMES)[number];
+  muted?: boolean;
+  size?: string;
+}) {
   return (
     <span
       aria-hidden="true"
-      className="relative block h-4 w-4 flex-shrink-0 overflow-hidden rounded-full border border-rule-strong"
+      className={`relative block ${size} flex-shrink-0 overflow-hidden rounded-full border border-rule-strong`}
       style={{ background: meta.swatch.ground, opacity: muted ? 0.4 : 1 }}
     >
       <span

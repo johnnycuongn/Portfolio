@@ -8,6 +8,10 @@
  * dashboard and the achievement log are filtered views of this data, never
  * separate systems to keep in sync.
  *
+ * The two rows that have a screen of their own — a goal and a milestone — are ways
+ * in as well as lines to read: the title is a link, and a milestone lands on its
+ * goal's detail with the tree already opened on it.
+ *
  * This component is presentational plus filter state. It never mutates anything:
  * cells render read-only by default, and the admin tree supplies `editors` to
  * swap individual cells for editable ones. The same component serves both trees —
@@ -46,6 +50,8 @@
 
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
+
+import { milestoneAnchor } from '@/lib/career/anchors';
 
 import Filters from './Filters';
 import {
@@ -383,7 +389,9 @@ function BodyCell({
     case 'horizon':
       return <td className={`${base} ${DENSE} text-ink-muted`}>{row.horizon}</td>;
 
-    case 'item':
+    case 'item': {
+      const detail = detailHref(row, goalHref);
+
       return (
         <td className={base}>
           <div className="flex min-w-0 items-center gap-2.5">
@@ -400,17 +408,35 @@ function BodyCell({
               {ROW_TYPE_LABEL[row.type]}
             </span>
             <Cell slot={editors?.title} row={row}>
-              <span
-                className={`truncate text-[13px] ${row.status === 'done' ? 'text-ink-muted' : 'text-ink'}`}
-                title={row.title}
-              >
-                {row.title}
-              </span>
+              {detail ? (
+                /* The Goal column's idiom, so the two links on a row match: no
+                   standing link colour on a grid this dense, underline on hover. */
+                <Link
+                  href={detail}
+                  className={`truncate text-[13px] transition-colors hover:underline hover:decoration-rule-strong hover:underline-offset-[3px] ${
+                    row.status === 'done' ? 'text-ink-muted hover:text-ink' : 'text-ink'
+                  }`}
+                  title={row.title}
+                >
+                  {row.title}
+                </Link>
+              ) : (
+                <span
+                  className={`truncate text-[13px] ${row.status === 'done' ? 'text-ink-muted' : 'text-ink'}`}
+                  title={row.title}
+                >
+                  {row.title}
+                </span>
+              )}
             </Cell>
+            {/* The editable tree swaps that title for an input, so the way in has
+                to survive outside the slot rather than be swallowed by it. */}
+            {detail && editors?.title ? <OpenDetail href={detail} row={row} /> : null}
             {stale && <StaleNote row={row} today={today} />}
           </div>
         </td>
       );
+    }
 
     case 'status':
       return (
@@ -546,6 +572,44 @@ function EvidenceCell({
         )}
       </Cell>
     </td>
+  );
+}
+
+/**
+ * Where a row goes when it is clicked. Only a goal and a milestone have a screen of
+ * their own; a task and a win are read where they sit. A milestone points at its
+ * goal's detail with the hash the tree there opens on.
+ */
+function detailHref(row: TableRow, goalHref: (goalId: string) => string): string | null {
+  if (!row.goalId) return null;
+  if (row.type === 'goal') return goalHref(row.goalId);
+  if (row.type === 'milestone') return `${goalHref(row.goalId)}#${milestoneAnchor(row.id)}`;
+  return null;
+}
+
+/**
+ * The way in when the title beside it is an input. Faint until it is hovered or
+ * focused: one of these on every goal and milestone row, drawn at full ink, would
+ * read as a second status column.
+ */
+function OpenDetail({ href, row }: { href: string; row: TableRow }) {
+  return (
+    <Link
+      href={href}
+      aria-label={`Open ${row.title}`}
+      title={`Open ${row.title}`}
+      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[3px] text-ink-faint transition-colors hover:bg-surface-2 hover:text-ink focus-visible:text-ink"
+    >
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
+        <path
+          d="M4.5 2.5 8 6l-3.5 3.5"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </Link>
   );
 }
 

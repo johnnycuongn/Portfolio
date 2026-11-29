@@ -26,7 +26,7 @@
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { and, asc, eq, inArray, isNull, ne, notInArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray } from 'drizzle-orm';
 
 import {
   db,
@@ -49,7 +49,6 @@ import {
 import { goalSummary, type GoalSummary } from '@/lib/career/rollup';
 import { COMPETENCY_SEED, type IsoDate } from '@/lib/career/types';
 
-import TopBar from '../TopBar';
 import ProgressBlock, {
   GoalFacts,
   WindowPanel,
@@ -59,12 +58,14 @@ import ProgressBlock, {
 import Tree from './Tree';
 import {
   AddMilestoneForm,
+  ArchivedShelf,
   AddTaskForm,
   GoalEditForm,
   GoalEditingToast,
   MilestoneRowControls,
   TaskRowControls,
 } from './AddForms';
+import GeneratePlan from './GeneratePlan';
 import { GoalEditingProvider } from './useGoalMutations';
 
 /* -------------------------------------------------------------------- helpers */
@@ -184,6 +185,14 @@ export type GoalDetailData = {
   milestones: Milestone[];
   /** This goal's own tasks. Children's tasks count toward the bar but not the tree. */
   tasks: Task[];
+  /**
+   * The archived ones, for the shelf under the tree. Kept apart from `milestones`
+   * and `tasks` rather than mixed in with a flag, so that every existing consumer
+   * of those two — the tree, the progress roll-up, the counts — carries on seeing
+   * exactly what it saw before and cannot accidentally include one.
+   */
+  archivedMilestones: Milestone[];
+  archivedTasks: Task[];
   childCount: number;
   /**
    * The goals this one may be re-parented onto: top-level goals, never itself.
@@ -213,19 +222,35 @@ export async function loadGoalDetail(id: string): Promise<GoalDetailData | null>
 
   const [children, milestoneRows] = await Promise.all([
     db.select().from(goalsTable).where(eq(goalsTable.parentGoalId, goal.id)),
+    // Archived rows are excluded from both of these, so they leave the tree and
+    // the progress bar together. Leaving them in one and not the other is the
+    // version that makes the percentage stop matching what is on the screen.
     db
       .select()
       .from(milestonesTable)
-      .where(eq(milestonesTable.goalId, goal.id))
+      .where(and(eq(milestonesTable.goalId, goal.id), isNull(milestonesTable.archivedAt)))
       .orderBy(asc(milestonesTable.sortOrder), asc(milestonesTable.createdAt)),
   ]);
 
   const scopeIds = [goal.id, ...children.map((child) => child.id)];
-  const [taskRows, parentRows, parentOptions] = await Promise.all([
+  const [taskRows, archivedMilestones, archivedTasks, parentRows, parentOptions] = await Promise.all([
     db
       .select()
       .from(tasksTable)
-      .where(inArray(tasksTable.goalId, scopeIds))
+      .where(and(inArray(tasksTable.goalId, scopeIds), isNull(tasksTable.archivedAt)))
+      .orderBy(asc(tasksTable.createdAt)),
+    // Two more round trips, and only for this goal rather than the whole scope:
+    // the shelf is about putting something back where you archived it, so a
+    // child goal's archived rows belong on the child's own page.
+    db
+      .select()
+      .from(milestonesTable)
+      .where(and(eq(milestonesTable.goalId, goal.id), isNotNull(milestonesTable.archivedAt)))
+      .orderBy(asc(milestonesTable.sortOrder), asc(milestonesTable.createdAt)),
+    db
+      .select()
+      .from(tasksTable)
+      .where(and(eq(tasksTable.goalId, goal.id), isNotNull(tasksTable.archivedAt)))
       .orderBy(asc(tasksTable.createdAt)),
     goal.parentGoalId
       ? db
@@ -262,6 +287,8 @@ export async function loadGoalDetail(id: string): Promise<GoalDetailData | null>
     parent: parentRows[0] ?? null,
     milestones: milestoneRows,
     tasks: taskRows.filter((task) => task.goalId === goal.id),
+    archivedMilestones,
+    archivedTasks,
     childCount: children.length,
     parentOptions,
     // The five competency ids are fixed seed data, so the name is a lookup rather
@@ -312,8 +339,19 @@ export type GoalDetailScreenProps = {
  * Called only when `editable` is true. Nothing in here ever reaches `/career`.
  */
 function editingSlots(data: GoalDetailData) {
-  const { goal, milestones, tasks } = data;
+  const { goal, milestones, tasks, archivedMilestones, archivedTasks } = data;
   const hasMilestones = milestones.length > 0;
+
+  /* What a delete would take with it. Archived rows are counted in: they are out
+     of the tree, not out of the database, and the cascade does not know the
+     difference. Child goals are counted separately because they survive — the
+     foreign key sets their parent to null and leaves them at the top level, and
+     that is the half of this the person would otherwise discover a week later. */
+  const consequences = {
+    milestones: milestones.length + archivedMilestones.length,
+    tasks: tasks.length + archivedTasks.length,
+    children: data.childCount,
+  };
 
   // The end of the list, read off the stored order rather than the array length —
   // a reorder rewrites sort_order to 0..n-1, but a milestone added before one has
@@ -321,14 +359,24 @@ function editingSlots(data: GoalDetailData) {
   const nextSortOrder = milestones.reduce((max, m) => Math.max(max, m.sortOrder), -1) + 1;
 
   return {
+    /* The two whole-goal actions, side by side under the masthead. Both are
+       triggers that expand in place, and both expanded states are `w-full`, so
+       the pair sits on one line until one of them opens and the other wraps
+       beneath it. `GeneratePlan` is here rather than at the foot of the tree
+       because it is a decision about the goal, like editing it, and not another
+       row-level add. */
     header: (
-      <GoalEditForm
-        goal={goal}
-        // A goal that is already a parent gets no picker at all: the loader sends
-        // an empty list for it, and offering a move the server will refuse is
-        // worse than not offering it.
-        parentOptions={data.parentOptions.length > 0 ? data.parentOptions : undefined}
-      />
+      <div className="-ml-2 flex flex-wrap items-start gap-x-1 gap-y-2">
+        <GoalEditForm
+          goal={goal}
+          consequences={consequences}
+          // A goal that is already a parent gets no picker at all: the loader sends
+          // an empty list for it, and offering a move the server will refuse is
+          // worse than not offering it.
+          parentOptions={data.parentOptions.length > 0 ? data.parentOptions : undefined}
+        />
+        <GeneratePlan goalId={goal.id} />
+      </div>
     ),
 
     milestones: Object.fromEntries(
@@ -373,6 +421,7 @@ function editingSlots(data: GoalDetailData) {
             }
           />
         </div>
+        <ArchivedShelf milestones={archivedMilestones} tasks={archivedTasks} />
       </div>
     ),
   };
@@ -461,9 +510,8 @@ export function GoalDetailScreen({ data, editable, basePath, slots }: GoalDetail
 
   return (
     <main className="min-w-0">
-      <TopBar />
       {editable ? (
-        <GoalEditingProvider goalId={goal.id}>
+        <GoalEditingProvider goalId={goal.id} afterDeletePath={basePath}>
           {content}
           {/* One toast for the whole screen, so ticking two things quickly does
               not stack two undos that can each only reach their own row. */}

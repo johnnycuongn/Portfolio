@@ -60,11 +60,11 @@ export function buildMenu(onCapture: () => void): Menu {
         ] satisfies MenuItemConstructorOptions[])
       : []),
 
-    // Ledger's own verbs. Only one so far. It sits before Edit rather than after so
+    // The app's own verbs. Only one so far. It sits before Edit rather than after so
     // that the app's actual purpose is the first thing to the right of the app menu,
     // where a File menu would normally be — this app has no files to open.
     {
-      label: 'Ledger',
+      label: 'Career Dashboard',
       submenu: [
         {
           label: 'Quick capture',

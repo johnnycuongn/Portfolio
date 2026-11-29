@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
 import { db } from '@/lib/db';
-import { goals, type Goal } from '@/lib/db/schema';
+import { goals, milestones, tasks, type Goal } from '@/lib/db/schema';
 import { adminOnly } from '@/lib/career/auth';
 import {
   isCompetencyId,
@@ -21,11 +21,19 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * One goal — read (public) and patch (admin).
+ * One goal — read (public), patch and delete (admin).
  *
- * Deliberately no DELETE. Dropping a goal is `PATCH { status: 'dropped',
- * closeNote }`; the row stays forever, because the record of what you abandoned
- * and why is part of the honest history the spec is built around.
+ * Dropping and deleting are different things, and the difference is the reason
+ * both exist. `PATCH { status: 'dropped', closeNote }` keeps the row forever: a
+ * goal you actually pursued and then abandoned is honest history, and the reason
+ * you abandoned it is the part worth keeping. DELETE is for the other kind — the
+ * one typed twice, the one quick-add misread, the one that was never yours.
+ * Nothing was learned by abandoning it, because it was never really underway.
+ *
+ * So this route refuses nothing beyond an unknown id. The asking happens in the
+ * client, before the request is sent, because there is no undo on the way back:
+ * `GoalEditForm` makes the button become the question and names what goes with
+ * it first.
  *
  * Status changes carry their own side effects, all applied here rather than in
  * the UI: first time into Active stamps `startedOn`, Done or Dropped stamps
@@ -424,5 +432,62 @@ export async function PATCH(
     return Response.json({ ok: true, goal: after, undo: undo ? [undo] : [] });
   } catch (error) {
     return caught(error, 'api/career/goals/[id] PATCH');
+  }
+}
+
+/* ------------------------------------------------------------------- DELETE */
+
+/**
+ * Remove a goal, and with it everything that only existed because of it.
+ *
+ * Three different fates, all decided by the foreign keys rather than by code
+ * here, which is why this is one statement and not four:
+ *
+ *   - Milestones are `ON DELETE CASCADE`. A milestone is a checkpoint on the
+ *     way to one goal and means nothing without it.
+ *   - Tasks are `ON DELETE CASCADE` too, on `goal_id` — including the ones
+ *     hanging off this goal's milestones, since every task carries its goal.
+ *   - Child goals are `ON DELETE SET NULL` on `parent_goal_id`. They are goals
+ *     in their own right, so they survive and come to rest at the top level.
+ *     Nothing about them is lost except which goal they used to roll up into.
+ *
+ * All three are counted first, because once the row is gone there is nothing
+ * left to ask, and the client says the numbers out loud before it sends this.
+ *
+ * No undo step. Every other write on this route is a reversible PATCH; this one
+ * is not, which is why the client asks twice before it gets here.
+ */
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+): Promise<Response> {
+  const denied = await adminOnly();
+  if (denied) return denied;
+
+  try {
+    const { id } = await context.params;
+
+    const [before] = await db.select().from(goals).where(eq(goals.id, id)).limit(1);
+    if (!before) return fail(404, 'not_found', 'No goal with that id.');
+
+    const [goneMilestones, goneTasks, orphaned] = await Promise.all([
+      db.select({ id: milestones.id }).from(milestones).where(eq(milestones.goalId, id)),
+      db.select({ id: tasks.id }).from(tasks).where(eq(tasks.goalId, id)),
+      db.select({ id: goals.id }).from(goals).where(eq(goals.parentGoalId, id)),
+    ]);
+
+    await db.delete(goals).where(eq(goals.id, id));
+
+    revalidateCareer();
+
+    return Response.json({
+      ok: true,
+      deleted: before,
+      deletedMilestones: goneMilestones.length,
+      deletedTasks: goneTasks.length,
+      orphanedGoals: orphaned.length,
+    });
+  } catch (error) {
+    return caught(error, 'api/career/goals/[id] DELETE');
   }
 }

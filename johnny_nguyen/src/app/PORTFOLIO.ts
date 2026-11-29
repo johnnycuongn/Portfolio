@@ -5,7 +5,7 @@ const PORTFOLIO = {
   preferred_name: "Johnny",
   role: "Software Engineer",
   pronouns: 'him',
-  description: "Full-stack software engineer with 3 years building and owning production systems end to end, from infrastructure through deployment. Strong focus on enterprise architecture and maintainable code, with experience delivering business-critical workflows in finance, advertising compliance, NDIS, and insurance.",
+  description: "Building LegalTech softwares, bringing AI to the forefront of legal practice, and creating innovative solutions for complex problems.",
   techs: ["Typescript", "AWS", "Node.js", ".NET Core", "PostgreSQL", "MySQL", "Claude"],
   email: 'cuongdn2001@gmail.com'
 }
@@ -144,7 +144,16 @@ interface JobTimeLineItem {
 }
 const JobTimelineData: JobTimeLineItem[] = [
   {
-    year: 'Mar 2025 - Present', 
+    year: 'Oct 2026 - Present',
+    title: 'Software Engineer',
+    content: "LegalTech software engineer",
+    axisLabel: 'Now',
+    company: 'LEAP Legal Software',
+    link: 'https://imsx.com.au/',
+    stacks: ['Typescript', 'Svelte', 'JavaScript', 'Claude', 'Codex', 'AWS', '.NET Core', 'PostgreSQL', 'Docker'],
+  },
+  {
+    year: 'Mar 2025 - Oct 2026',
     title: 'Software Engineer', 
     content: "Worked on enterprise systems across various industry sectors, including finance, advertising compliance, NDIS and insurance. Owned the development of new features, infrastructure, and solutions end-to-end.",
     axisLabel: 'Now',

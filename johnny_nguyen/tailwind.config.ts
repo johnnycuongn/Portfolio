@@ -12,7 +12,7 @@ export default {
         background: "var(--background)",
         foreground: "var(--foreground)",
 
-        // Ledger tokens. Every one resolves to a custom property defined in
+        // Career Dashboard tokens. Every one resolves to a custom property defined in
         // src/app/career/theme.css, so `bg-surface` follows the active theme
         // instead of pinning a hex. Only meaningful inside `.ledger`.
         ground: "var(--ground)",

@@ -15,7 +15,7 @@
  * have to re-derive the same rollups.
  */
 
-import { asc, desc } from 'drizzle-orm';
+import { asc, desc, isNull } from 'drizzle-orm';
 
 import { db } from '@/lib/db';
 import {
@@ -56,12 +56,27 @@ export function getGoals(): Promise<Goal[]> {
   return db.select().from(goals).orderBy(asc(goals.createdAt));
 }
 
+/**
+ * Every live milestone. Archived rows are excluded here rather than at each call
+ * site, because every caller of this feeds a screen or a count, and an archived
+ * row is one you have said you do not want to see or to be measured against. The
+ * row is still there; `GET /api/career/milestones/[id]` still returns it.
+ */
 export function getMilestones(): Promise<Milestone[]> {
-  return db.select().from(milestones).orderBy(asc(milestones.sortOrder), asc(milestones.createdAt));
+  return db
+    .select()
+    .from(milestones)
+    .where(isNull(milestones.archivedAt))
+    .orderBy(asc(milestones.sortOrder), asc(milestones.createdAt));
 }
 
+/** Same rule as `getMilestones`: archived rows are out of the tree and the count. */
 export function getTasks(): Promise<Task[]> {
-  return db.select().from(tasks).orderBy(asc(tasks.createdAt));
+  return db
+    .select()
+    .from(tasks)
+    .where(isNull(tasks.archivedAt))
+    .orderBy(asc(tasks.createdAt));
 }
 
 export function getWins(): Promise<Win[]> {

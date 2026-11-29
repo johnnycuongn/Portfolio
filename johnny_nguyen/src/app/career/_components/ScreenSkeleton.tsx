@@ -8,9 +8,9 @@
  * block, because it promised something specific. These blocks promise only
  * "content, shortly", which is the whole of what this state honestly knows.
  *
- * It renders no `<TopBar />` of its own: each route's `loading.tsx` puts the real
- * bar above this, so the nav stays put across the swap and the tab you just
- * clicked is already the active one before any data arrives.
+ * It draws no navigation of its own, and neither does the `loading.tsx` that mounts
+ * it: the nav lives in `CareerChrome`, outside every route boundary, so it is never
+ * torn down by the swap and already marks the tab you just clicked.
  *
  * `motion-safe:` gates the pulse. A viewer who has asked their system for reduced
  * motion gets the same layout holding still — the blocks still say "loading" by

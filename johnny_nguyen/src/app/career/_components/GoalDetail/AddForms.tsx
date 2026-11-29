@@ -59,6 +59,11 @@ import {
 
 /* --------------------------------------------------------------------- styles */
 
+/* Four of these are exported, and only for `GeneratePlan.tsx` — its review panel is
+   a third capture surface on this same screen and has to be indistinguishable from
+   the two forms below it. Copies would drift, and what would drift first is the
+   touch sizing, which is the part that is load-bearing rather than decorative. */
+
 /* 44px and 16px on touch. Both are load-bearing rather than aesthetic: iOS Safari
    zooms the whole page when it focuses a field under 16px, and a 32px control is a
    miss waiting to happen on a moving train. Desktop tightens back to table density
@@ -69,7 +74,7 @@ const fieldClass =
   'disabled:bg-surface-2 disabled:text-ink-faint sm:h-8 sm:text-[13px]';
 
 /** Text until you reach for it. The resting state of every "add" affordance. */
-const ghostClass =
+export const ghostClass =
   'inline-flex min-h-[44px] items-center gap-2 rounded-[3px] px-2 text-[13px] text-ink-muted ' +
   'transition-colors hover:bg-surface-2 hover:text-ink disabled:cursor-not-allowed ' +
   'disabled:opacity-40 sm:min-h-0 sm:h-8 sm:text-[12.5px]';
@@ -82,12 +87,12 @@ const rowButton =
 const rowQuiet = `${rowButton} text-ink-muted hover:bg-surface-2 hover:text-ink`;
 const rowOutlined = `${rowButton} border border-rule-strong text-ink hover:bg-surface-2`;
 
-const filledClass =
+export const filledClass =
   'inline-flex h-11 shrink-0 items-center justify-center rounded-[3px] bg-signal px-4 text-[14px] ' +
   'font-medium text-ink-on-signal transition-colors hover:bg-signal-hover ' +
   'disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:px-3.5 sm:text-[12.5px]';
 
-const outlinedClass =
+export const outlinedClass =
   'inline-flex h-11 shrink-0 items-center justify-center rounded-[3px] border border-rule-strong ' +
   'px-4 text-[14px] font-medium text-ink transition-colors hover:bg-surface-2 ' +
   'disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:px-3.5 sm:text-[12.5px]';
@@ -97,7 +102,7 @@ const outlinedClass =
    goal form reads as one row of fields rather than as a control panel. */
 const selectClass = `${fieldClass} w-full appearance-none pr-8`;
 
-const areaClass =
+export const areaClass =
   'box-border w-full resize-none rounded-[3px] border border-rule bg-surface px-3 py-2.5 ' +
   'text-[16px] leading-[1.5] text-ink outline-none transition-colors ' +
   'placeholder:text-ink-faint focus:border-signal disabled:bg-surface-2 ' +
@@ -121,8 +126,25 @@ export type EditableGoal = {
   closeNote: string | null;
 };
 
+/**
+ * What goes when the goal goes, counted server-side and handed down so the
+ * confirmation can name it. Archived rows are included in the first two — they
+ * are out of the tree, not out of the database, and the cascade takes them too.
+ */
+export type GoalConsequences = {
+  milestones: number;
+  tasks: number;
+  /** Goals rolling up into this one. They SURVIVE, at the top level. */
+  children: number;
+};
+
 export type GoalEditFormProps = {
   goal: EditableGoal;
+  /**
+   * Omit to leave the delete affordance out entirely. Present, it is what the
+   * second press gets to read before it destroys anything.
+   */
+  consequences?: GoalConsequences;
   /**
    * Goals this one may roll up into: top-level ones, never itself. Omit to leave
    * the picker out entirely — which is what the screen does when this goal already
@@ -155,6 +177,36 @@ const STATUS_LABEL: Record<GoalStatus, string> = {
 
 function sentence(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+/** `1 task` / `3 tasks`. */
+function countLabel(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * What the second press is actually agreeing to, in plain numbers.
+ *
+ * Written as one sentence about what is destroyed and, where it applies, a
+ * second about what is not — a child goal surviving at the top level is the
+ * half of this that would otherwise be a surprise found a week later, because
+ * the foreign key does it silently.
+ */
+function consequenceSentence({ milestones, tasks, children }: GoalConsequences): string {
+  const going = [
+    milestones > 0 ? countLabel(milestones, 'milestone') : null,
+    tasks > 0 ? countLabel(tasks, 'task') : null,
+  ].filter(Boolean) as string[];
+
+  const first =
+    going.length > 0
+      ? `Its ${going.join(' and ')} go with it, and none of it comes back.`
+      : 'It goes for good — there is no undo on this one.';
+
+  if (children === 0) return first;
+  return `${first} ${sentence(countLabel(children, 'goal'))} ${
+    children === 1 ? 'rolls' : 'roll'
+  } up into this one and ${children === 1 ? 'moves' : 'move'} to the top level rather than going with it.`;
 }
 
 /** One labelled field. Label above at condensed weight, control below, full width. */
@@ -226,14 +278,16 @@ function draftFrom(goal: EditableGoal): Draft {
  * and goals nest one level only. The reason field appears the moment you pick
  * Dropped, so the usual path never trips the rule in the first place.
  */
-export function GoalEditForm({ goal, parentOptions }: GoalEditFormProps) {
+export function GoalEditForm({ goal, parentOptions, consequences }: GoalEditFormProps) {
   const reduced = useReducedMotion();
   const uid = useId();
-  const { editable, isPending, updateGoal } = useGoalEditing();
+  const { editable, isPending, updateGoal, deleteGoal } = useGoalEditing();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => draftFrom(goal));
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
 
   // A refresh after some other write re-renders this with new server values; the
   // form is the goal's fields, so it follows them while it is closed.
@@ -246,11 +300,27 @@ export function GoalEditForm({ goal, parentOptions }: GoalEditFormProps) {
     if (open) titleRef.current?.focus();
   }, [open]);
 
+  // Closing the form puts the question away with it, so re-opening never lands
+  // you mid-delete on a form you thought you had walked away from.
+  useEffect(() => {
+    if (!open) setConfirming(false);
+  }, [open]);
+
+  /* Asking unmounts the button that was focused. Focus goes to "Keep it" rather
+     than to "Really delete" — the safe half of the question — which also means a
+     stray Enter or Space backs out instead of destroying the goal. */
+  useEffect(() => {
+    if (confirming) keepRef.current?.focus();
+  }, [confirming]);
+
   if (!editable) return null;
 
   const pending = isPending(goal.id);
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    // Touching any field means you are editing the goal, not deleting it.
+    setConfirming(false);
     setDraft((current) => ({ ...current, [key]: value }));
+  };
 
   const horizonChanged =
     draft.horizonType !== saved.horizonType ||
@@ -309,7 +379,7 @@ export function GoalEditForm({ goal, parentOptions }: GoalEditFormProps) {
 
   if (!open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className={`${ghostClass} -ml-2`}>
+      <button type="button" onClick={() => setOpen(true)} className={ghostClass}>
         <Pencil />
         Edit this goal
       </button>
@@ -325,12 +395,18 @@ export function GoalEditForm({ goal, parentOptions }: GoalEditFormProps) {
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
+          // Escape backs out of the question first and closes the form second, so
+          // it never both cancels a delete and throws away the edits beside it.
+          if (confirming) {
+            setConfirming(false);
+            return;
+          }
           setOpen(false);
           setError(null);
         }
       }}
       aria-label="Edit this goal"
-      className="flex flex-col gap-4 border-t border-rule-strong pt-4"
+      className="flex w-full flex-col gap-4 border-t border-rule-strong pt-4"
     >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField htmlFor={`${uid}-title`} label="Title" className="sm:col-span-2">
@@ -532,12 +608,18 @@ export function GoalEditForm({ goal, parentOptions }: GoalEditFormProps) {
         ) : null}
       </div>
 
+      {/* The footer says what will happen if you press the primary button — and
+          while the delete question is open, that IS the primary button, so the
+          whole strip becomes the question rather than growing a fifth control
+          beside the other four. */}
       <div className="flex flex-col gap-3 border-t border-rule pt-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="m-0 min-w-0 text-[12px] leading-[1.45]" aria-live="polite">
           {error ? (
             /* `overdue` is the palette's only red, and a refused write is the one
                thing on this screen that is genuinely wrong. */
             <span className="text-overdue">{error}</span>
+          ) : confirming && consequences ? (
+            <span className="text-ink-muted">{consequenceSentence(consequences)}</span>
           ) : missingReason ? (
             <span className="text-ink-muted">
               Dropping it needs a reason before this will save.
@@ -549,20 +631,72 @@ export function GoalEditForm({ goal, parentOptions }: GoalEditFormProps) {
           )}
         </p>
         <div className="flex items-center gap-1 sm:shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              setError(null);
-            }}
-            disabled={pending}
-            className={ghostClass}
-          >
-            Cancel
-          </button>
-          <button type="submit" disabled={!ready || pending} className={filledClass}>
-            {pending ? 'Saving' : 'Save goal'}
-          </button>
+          {confirming && consequences ? (
+            <>
+              <button
+                type="button"
+                /* `overdue` is redefined in all six themes; a hard-coded red
+                   would be mud on carbon. Tinted rather than filled, because the
+                   signal is the only solid block of colour on this screen. */
+                className={`${ghostClass} border border-overdue font-medium text-overdue hover:bg-overdue-soft`}
+                disabled={pending}
+                onClick={async () => {
+                  setError(null);
+                  // Resolves null having already left for the dashboard; anything
+                  // else is the server's own sentence, and we stay put with it.
+                  const failure = await deleteGoal();
+                  if (failure) {
+                    setConfirming(false);
+                    setError(failure);
+                  }
+                }}
+              >
+                {pending ? 'Deleting' : 'Really delete'}
+              </button>
+              <button
+                ref={keepRef}
+                type="button"
+                className={ghostClass}
+                disabled={pending}
+                onClick={() => setConfirming(false)}
+              >
+                Keep it
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Dropping is the usual way out of a goal and lives in the status
+                  picker above; this is for the one that should never have been a
+                  goal. Quiet, last in the tab order before Cancel, and it asks. */}
+              {consequences ? (
+                <button
+                  type="button"
+                  className={`${ghostClass} mr-2 text-ink-faint hover:text-overdue`}
+                  disabled={pending}
+                  onClick={() => {
+                    setError(null);
+                    setConfirming(true);
+                  }}
+                >
+                  Delete
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setError(null);
+                }}
+                disabled={pending}
+                className={ghostClass}
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={!ready || pending} className={filledClass}>
+                {pending ? 'Saving' : 'Save goal'}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </motion.form>
@@ -818,49 +952,286 @@ export function AddTaskForm({
  * No confirmation on any of the three — the undo in the toast is the way back, and
  * `untickTask` means even a missed undo costs one press.
  */
-export function TaskRowControls({ task }: { task: TaskRef }) {
-  const { editable, isPending, startTask, tickTask, untickTask } = useGoalEditing();
+export function TaskRowControls({ task }: { task: TaskRef & { title: string } }) {
+  const {
+    editable,
+    isPending,
+    startTask,
+    tickTask,
+    untickTask,
+    renameTask,
+    archiveTask,
+    deleteTask,
+  } = useGoalEditing();
+  const [editing, setEditing] = useState(false);
+  const close = useCallback(() => setEditing(false), []);
+
   if (!editable) return null;
 
   const pending = isPending(task.id);
   const done = task.status === 'done';
   const doing = task.status === 'doing';
 
+  /* The row keeps the one-click action it had; everything else is behind the
+     pencil. A task row is a checkbox, a title and a size, and putting rename,
+     archive and delete on it would have made ticking something harder in order
+     to make changing your mind easier. */
+  const pencil = (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => setEditing((current) => !current)}
+      className={rowQuiet}
+      aria-label={editing ? 'Close the editor' : 'Rename, archive or delete this task'}
+      aria-expanded={editing}
+    >
+      {editing ? <Close /> : <Pencil />}
+    </button>
+  );
+
+  const editor = editing ? (
+    <RowEditor
+      kind="task"
+      title={task.title}
+      finished={done}
+      busy={pending}
+      onRename={(title) => renameTask(task, title)}
+      onArchive={() => archiveTask(task)}
+      onDelete={() => deleteTask(task)}
+      onClose={close}
+    />
+  ) : null;
+
   if (done) {
     return (
-      <button
-        type="button"
-        disabled={pending}
-        onClick={() => void untickTask(task)}
-        className={rowQuiet}
-      >
-        Reopen
-      </button>
+      <span className="flex min-w-0 flex-col items-end">
+        <span className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void untickTask(task)}
+            className={rowQuiet}
+          >
+            Reopen
+          </button>
+          {pencil}
+        </span>
+        {editor}
+      </span>
     );
   }
 
   return (
-    <span className="flex shrink-0 items-center gap-1">
-      {doing ? null : (
+    <span className="flex min-w-0 flex-col items-end">
+      <span className="flex shrink-0 items-center gap-1">
+        {doing ? null : (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => void startTask(task)}
+            className={rowQuiet}
+          >
+            Start
+          </button>
+        )}
         <button
           type="button"
           disabled={pending}
-          onClick={() => void startTask(task)}
-          className={rowQuiet}
+          onClick={() => void tickTask(task)}
+          className={rowOutlined}
         >
-          Start
+          <Check />
+          Done
         </button>
-      )}
-      <button
-        type="button"
-        disabled={pending}
-        onClick={() => void tickTask(task)}
-        className={rowOutlined}
-      >
-        <Check />
-        Done
-      </button>
+        {pencil}
+      </span>
+      {editor}
     </span>
+  );
+}
+
+
+/* --------------------------------------------------------------- row editing */
+
+/**
+ * Rename / archive / delete, for one row, at either level.
+ *
+ * One component for milestones and tasks because the two API routes were written
+ * to the same shape on purpose, and because the rules are identical: a row that
+ * is finished can be archived but not deleted, and a row that is not can be
+ * deleted but has nothing yet worth archiving.
+ *
+ * It is behind a toggle rather than sitting in the row, because a task row is a
+ * checkbox, a title and a size, and three more buttons on it would make the
+ * common case — ticking something — harder in order to make a rare one easier.
+ *
+ * **Delete asks twice.** Not with a `confirm()`, which blocks the whole renderer
+ * and reads as a browser error, but by making the button become the question.
+ * The second press is the one that sends, and anything else — Escape, Cancel,
+ * closing the editor, typing in the title — puts it back. Every other write on
+ * this screen has an undo in the toast; this one cannot have one, so the asking
+ * happens before rather than after.
+ */
+function RowEditor({
+  kind,
+  title,
+  finished,
+  busy,
+  onRename,
+  onArchive,
+  onDelete,
+  onClose,
+}: {
+  kind: 'milestone' | 'task';
+  title: string;
+  /** Reached, for a milestone; ticked, for a task. Decides archive vs delete. */
+  finished: boolean;
+  busy: boolean;
+  onRename: (title: string) => Promise<boolean>;
+  onArchive: () => Promise<boolean>;
+  onDelete: () => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const uid = useId();
+  const [draft, setDraft] = useState(title);
+  const [confirming, setConfirming] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    // rAF rather than a bare focus(): the editor mounts inside a row that is
+    // still settling, and focusing mid-layout scrolls the tree by a few pixels.
+    const id = requestAnimationFrame(() => inputRef.current?.select());
+    return () => cancelAnimationFrame(id);
+  }, []);
+
+  /* Pressing Delete unmounts the button that was focused, and focus falls back to
+     the body — where the Escape handler below never sees it, and where the next
+     Tab starts from the top of the document. So focus moves to "Keep it": the
+     safe half of the question, never the destructive one, which also means a
+     stray Enter or Space backs out instead of deleting. */
+  useEffect(() => {
+    if (confirming) keepRef.current?.focus();
+  }, [confirming]);
+
+  const trimmed = draft.trim();
+  const changed = trimmed.length > 0 && trimmed !== title;
+
+  const save = async () => {
+    if (!changed) {
+      onClose();
+      return;
+    }
+    if (await onRename(trimmed)) onClose();
+  };
+
+  return (
+    <div
+      className="mt-1.5 flex flex-col gap-2 rounded-[3px] border border-rule bg-surface-2 p-2"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          // Escape backs out of the question first and the editor second, so it
+          // never both cancels a delete and closes the thing you were editing.
+          if (confirming) setConfirming(false);
+          else onClose();
+        }
+      }}
+    >
+      <label htmlFor={`${uid}-title`} className="sr-only">
+        {kind === 'milestone' ? 'Milestone title' : 'Task title'}
+      </label>
+      <input
+        ref={inputRef}
+        id={`${uid}-title`}
+        value={draft}
+        disabled={busy}
+        maxLength={300}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setConfirming(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void save();
+          }
+        }}
+        className={`w-full ${fieldClass}`}
+      />
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={rowOutlined} disabled={busy || !changed} onClick={save}>
+          <Check />
+          Save
+        </button>
+        <button type="button" className={rowQuiet} disabled={busy} onClick={onClose}>
+          Cancel
+        </button>
+
+        <span className="flex-grow" />
+
+        {finished ? (
+          <button
+            type="button"
+            className={rowQuiet}
+            disabled={busy}
+            onClick={async () => {
+              if (await onArchive()) onClose();
+            }}
+          >
+            Archive
+          </button>
+        ) : confirming ? (
+          <>
+            <button
+              type="button"
+              /* `overdue` is the palette's red and is redefined in all six themes;
+                 a hard-coded one would be mud on carbon. Tinted rather than
+                 filled, because nothing else on this screen is a solid block of
+                 colour except the signal. */
+              className={`${rowButton} border border-overdue font-medium text-overdue hover:bg-overdue-soft`}
+              disabled={busy}
+              onClick={async () => {
+                if (await onDelete()) onClose();
+              }}
+            >
+              Really delete
+            </button>
+            <button
+              ref={keepRef}
+              type="button"
+              className={rowQuiet}
+              disabled={busy}
+              onClick={() => setConfirming(false)}
+            >
+              Keep it
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className={rowQuiet}
+            disabled={busy}
+            onClick={() => setConfirming(true)}
+          >
+            Delete
+          </button>
+        )}
+      </div>
+
+      {finished ? (
+        <p className="m-0 text-[11.5px] leading-snug text-ink-faint">
+          {kind === 'milestone'
+            ? 'Reached milestones are not deleted — the evidence on them is the record. Archiving takes it out of the tree and the count and keeps the row.'
+            : 'Ticked tasks are not deleted — this one is counted in the progress above. Archiving takes it out of both and keeps the row.'}
+        </p>
+      ) : kind === 'milestone' ? (
+        <p className="m-0 text-[11.5px] leading-snug text-ink-faint">
+          Any tasks under it move up to the goal. They are not deleted with it.
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -897,13 +1268,20 @@ export function MilestoneRowControls({
     completeMilestone,
     reopenMilestone,
     saveEvidence,
+    renameMilestone,
+    archiveMilestone,
+    deleteMilestone,
   } = useGoalEditing();
   const [capturing, setCapturing] = useState(false);
   const [editing, setEditing] = useState(false);
+  // A third panel, and only ever one of the three is open: `close` clears all of
+  // them and every opener calls it first, so the row has one open thing at a time.
+  const [rowEditing, setRowEditing] = useState(false);
 
   const close = useCallback(() => {
     setCapturing(false);
     setEditing(false);
+    setRowEditing(false);
   }, []);
 
   /* The database CHECK behind "a milestone cannot be done with both evidence
@@ -931,8 +1309,9 @@ export function MilestoneRowControls({
                 className={outlinedClass}
                 disabled={pending}
                 onClick={() => {
-                  setEditing((current) => !current);
-                  setCapturing(false);
+                  const next = !editing;
+                  close();
+                  setEditing(next);
                 }}
               >
                 {editing ? 'Close' : 'Edit evidence'}
@@ -953,8 +1332,9 @@ export function MilestoneRowControls({
                 className={filledClass}
                 disabled={pending}
                 onClick={() => {
-                  setCapturing((current) => !current);
-                  setEditing(false);
+                  const next = !capturing;
+                  close();
+                  setCapturing(next);
                 }}
               >
                 {capturing ? 'Close' : 'Mark reached'}
@@ -969,6 +1349,23 @@ export function MilestoneRowControls({
             </>
           )}
 
+          <button
+            type="button"
+            className={rowQuiet}
+            disabled={pending}
+            onClick={() => {
+              const next = !rowEditing;
+              close();
+              setRowEditing(next);
+            }}
+            aria-label={
+              rowEditing ? 'Close the editor' : 'Rename, archive or delete this milestone'
+            }
+            aria-expanded={rowEditing}
+          >
+            {rowEditing ? <Close /> : <Pencil />}
+          </button>
+
           {ordered && typeof index === 'number' ? (
             <>
               <span className="flex-grow" />
@@ -977,6 +1374,19 @@ export function MilestoneRowControls({
           ) : null}
         </div>
       </MilestoneFlourish>
+
+      {rowEditing ? (
+        <RowEditor
+          kind="milestone"
+          title={milestone.title}
+          finished={reached}
+          busy={pending}
+          onRename={(title) => renameMilestone(milestone, title)}
+          onArchive={() => archiveMilestone(milestone)}
+          onDelete={async () => (await deleteMilestone(milestone)) !== null}
+          onClose={close}
+        />
+      ) : null}
 
       <EvidenceSheet
         open={capturing}
@@ -1007,6 +1417,86 @@ export function MilestoneRowControls({
         }}
         onCancel={close}
       />
+    </div>
+  );
+}
+
+
+/* ------------------------------------------------------------ archived shelf */
+
+export type ArchivedShelfProps = {
+  milestones: readonly { id: string; title: string }[];
+  tasks: readonly { id: string; title: string }[];
+};
+
+/**
+ * Everything archived on this goal, and the way back.
+ *
+ * This exists because without it `Archive` would be a one-way door wearing a
+ * reversible label. The toast that appears when you archive something carries an
+ * Undo, but it lasts a few seconds; after that the row is in the database, out of
+ * every screen, and reachable only by someone willing to write SQL. "Archived"
+ * has to mean "put away", not "lost", or it is worse than a delete — a delete at
+ * least tells you the truth.
+ *
+ * Collapsed by default and absent entirely when there is nothing in it, so the
+ * common case — a goal that has never archived anything — pays nothing for it.
+ */
+export function ArchivedShelf({ milestones, tasks }: ArchivedShelfProps) {
+  const { editable, isPending, restoreMilestone, restoreTask } = useGoalEditing();
+  const [open, setOpen] = useState(false);
+
+  const total = milestones.length + tasks.length;
+  if (!editable || total === 0) return null;
+
+  return (
+    <div className="mt-2 border-t border-rule pt-2">
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        className={ghostClass}
+        aria-expanded={open}
+      >
+        <Caret up={open} />
+        {total === 1 ? '1 archived item' : `${total} archived items`}
+      </button>
+
+      {open ? (
+        <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
+          {[
+            ...milestones.map((row) => ({ ...row, kind: 'milestone' as const })),
+            ...tasks.map((row) => ({ ...row, kind: 'task' as const })),
+          ].map((row) => {
+            const pending = isPending(row.id);
+            return (
+              <li
+                key={row.id}
+                className="flex items-center gap-2 rounded-[3px] px-2 py-1 hover:bg-surface-2"
+              >
+                <span className="type-condensed shrink-0 text-[11px] uppercase text-ink-faint">
+                  {row.kind}
+                </span>
+                {/* An archived title is still the person's own words, and some of
+                    them are long. It wraps rather than being clipped — this is
+                    the one place these rows are readable at all. */}
+                <span className="min-w-0 flex-grow break-words text-[13px] text-ink-muted">
+                  {row.title}
+                </span>
+                <button
+                  type="button"
+                  disabled={pending}
+                  className={rowQuiet}
+                  onClick={() =>
+                    void (row.kind === 'milestone' ? restoreMilestone(row.id) : restoreTask(row.id))
+                  }
+                >
+                  Restore
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -1178,7 +1668,7 @@ function Pencil() {
   );
 }
 
-function Check({ on }: { on?: 'signal' }) {
+export function Check({ on }: { on?: 'signal' }) {
   return (
     <svg
       viewBox="0 0 12 12"
@@ -1222,7 +1712,7 @@ function Caret({ up }: { up?: boolean }) {
   );
 }
 
-function Close() {
+export function Close() {
   return (
     <svg viewBox="0 0 12 12" width="11" height="11" fill="none" aria-hidden focusable="false">
       <path

@@ -137,7 +137,7 @@ export default function CodeGate({ onUnlocked }: { onUnlocked?: () => void }) {
     >
       <motion.div animate={shake} className="w-full max-w-[360px]">
         <div className="rounded-xl border border-rule bg-surface p-5 shadow-panel sm:p-6">
-          <h1 className="type-display m-0 text-[22px] text-ink">Ledger</h1>
+          <h1 className="type-display m-0 text-[22px] text-ink">Career Dashboard</h1>
           <p className="m-0 mt-2 text-[13px] leading-[1.5] text-ink-muted">
             The dashboard is readable by anyone with the link. Editing needs the code.
           </p>

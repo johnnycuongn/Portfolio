@@ -10,7 +10,6 @@ import type { Metadata } from 'next';
 
 import { EditableMasterTable } from '@/app/career/_components/MasterTable/EditableCell';
 import { loadDashboard } from '@/app/career/_queries';
-import TopBar from '@/app/career/_components/TopBar';
 import { requireAdmin } from '@/lib/career/auth';
 
 import CodeGate from '../_components/CodeGate';
@@ -36,9 +35,7 @@ export default async function AdminTablePage() {
   const load = await loadDashboard();
 
   return (
-    <>
-      <TopBar />
-      <main className={shell}>
+    <main className={shell}>
       {load.ok ? (
         // The same `MasterTable` the public tree renders, with a slot filled per
         // editable cell (see `TableEditors` in Table.tsx) and an undo toast under
@@ -50,7 +47,6 @@ export default async function AdminTablePage() {
           The table is not connected to its database yet.
         </p>
       )}
-      </main>
-    </>
+    </main>
   );
 }

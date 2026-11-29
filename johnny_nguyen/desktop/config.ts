@@ -33,9 +33,20 @@ export type RunMode = 'dev' | 'packaged';
 
 /** Where a packaged app looks for secrets, in order. */
 export type EnvCandidates = {
-  /** $LEDGER_ENV_FILE, when set. */
+  /**
+   * `$LEDGER_ENV_FILE`, when set. The variable keeps its original name on purpose:
+   * it is a contract with whatever already exports it, not a label anybody reads.
+   */
   override?: string;
-  /** ~/Library/Application Support/Ledger/.env.local */
+  /**
+   * `.env.local` under Electron's `userData`, which is
+   * `~/Library/Application Support/<app name>/` on macOS. The directory follows
+   * `app.getName()` rather than being spelled out here, so it is `Career Dashboard`
+   * either way: unpackaged, `app.getName()` reads the top-level `productName` in
+   * `package.json`; packaged, it reads `CFBundleName`, which electron-builder writes
+   * from `build.productName`. Those two keys are the same string and have to stay
+   * that way, or a packaged build stops finding the file a dev run wrote.
+   */
   appSupport: string;
   /** The repo path, baked in at build time. Dev convenience. */
   repo?: string;

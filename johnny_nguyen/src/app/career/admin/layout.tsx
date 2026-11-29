@@ -15,7 +15,7 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Ledger — editing',
+  title: 'Career Dashboard — editing',
   robots: { index: false, follow: false, nocache: true },
 };
 

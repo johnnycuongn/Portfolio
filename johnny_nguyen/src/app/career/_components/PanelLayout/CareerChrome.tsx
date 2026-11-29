@@ -1,14 +1,29 @@
 'use client';
 
 /**
- * The little bit of shared client state every career screen needs: whether the
- * dashboard is in edit-layout mode, and the undo toast.
+ * The shared client state every career screen needs — edit-layout mode and the undo
+ * toast — and, since this is the one component that knows both facts the decision
+ * needs, the navigation itself.
  *
  * It is a context rather than props because the two ends are far apart — the toggle
- * lives in the top bar and the thing it toggles lives several panels down — and
- * because a screen that has no panels (the master table, achievements) should be
- * able to render the top bar without knowing any of this exists. `useCareerChrome`
- * returns null outside the provider, and every consumer treats that as "not here".
+ * lives in the sidebar and the thing it toggles lives several panels down — and
+ * because a screen that has no panels (the master table, achievements) should not
+ * have to know any of this exists. `useCareerChrome` returns null outside the
+ * provider, and every consumer treats that as "not here".
+ *
+ * **Why the nav is here and not in the pages.** Each screen used to render its own
+ * `<TopBar />`, because `career/layout.tsx` cannot: `/career/admin` shows the code
+ * gate before it shows anything else, and a gate with a navigation bar above it
+ * reads like a half-open door. The cost was that the nav is inside the page, so it
+ * blanks on every `loading.tsx` — the boundary that exists to make a tab switch feel
+ * instant instead made the navigation flicker, which is what `scripts/check-nav.ts`
+ * had to police file by file.
+ *
+ * A fixed sidebar forces the question anyway, because the content offset that goes
+ * with it has to be decided in one place. This component already holds both facts
+ * that decide it — the session (`isAdmin`) and the path — so it can render the nav
+ * everywhere the gate is not, keep it mounted across a loading boundary, and offset
+ * the content in the same breath.
  */
 
 import {
@@ -23,6 +38,8 @@ import {
 } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { usePathname } from 'next/navigation';
+
+import SideNav from '../SideNav';
 
 type Toast = { id: number; text: string; onUndo?: () => void };
 
@@ -62,6 +79,13 @@ export default function CareerChrome({
   // you screen-share, and it should look the same whoever is holding the laptop.
   const editable = isAdmin && pathname.startsWith('/career/admin');
 
+  // Every admin page renders `<CodeGate />` under exactly this condition and nothing
+  // else — `/career/admin`, `/table`, `/achievements` and `/goal/[id]` all branch on
+  // a bare `!(await requireAdmin())`, which is the same value arriving here as
+  // `isAdmin`. The two must stay identical: a gate with navigation around it reads
+  // like a half-open door, and navigation with no gate under it is a blank screen.
+  const gated = pathname.startsWith('/career/admin') && !isAdmin;
+
   const [editMode, setEditModeState] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const nextId = useRef(0);
@@ -97,7 +121,17 @@ export default function CareerChrome({
 
   return (
     <ChromeContext.Provider value={value}>
-      {children}
+      {gated ? (
+        children
+      ) : (
+        <>
+          <SideNav />
+          {/* The sidebar is fixed, so it is out of flow and the content has to be
+              told about it. One padding here rather than fifteen screens each
+              guessing, and it lands exactly where the column stops existing. */}
+          <div className="lg:pl-60">{children}</div>
+        </>
+      )}
 
       {/*
         The toast rail. Positioning lives on this static wrapper and the motion only
@@ -109,9 +143,13 @@ export default function CareerChrome({
         tray is up so the two never stack on top of each other. The rail itself is
         pointer-transparent: only the bar takes clicks, so nothing underneath the
         rest of the row becomes unreachable while a toast is on screen.
+
+        The left inset is the sidebar plus the gutter it would otherwise eat: the bar
+        centres on the *content*, and a fixed rail measures from the viewport, so
+        without it every toast sits 120px left of the thing it is about.
       */}
       <div
-        className="pointer-events-none fixed inset-x-0 z-50 flex justify-center px-3 sm:px-6"
+        className="pointer-events-none fixed inset-x-0 z-50 flex justify-center px-3 sm:px-6 lg:pl-[calc(15rem+1.5rem)]"
         style={{
           bottom: `calc(env(safe-area-inset-bottom, 0px) + ${editMode ? '8.5rem' : '1rem'})`,
         }}

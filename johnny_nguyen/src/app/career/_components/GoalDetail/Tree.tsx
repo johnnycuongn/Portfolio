@@ -28,15 +28,20 @@
  * Indentation is deliberately shallow (20px per level, two levels deep at most) so a
  * task title still has most of a 390px screen to itself.
  *
+ * Every milestone carries the `#milestone-<id>` anchor the master table links to,
+ * and arriving on one opens it and brings it into view — a link from that table has
+ * to land on the row it named, not on the tree's own idea of where to start.
+ *
  * Presentational. Every control here is inert; the live ones arrive through
  * `milestoneSlots` / `milestoneAddSlots` / `taskSlots`, keyed by row id, and
  * `footer` under the whole tree. `GoalDetailScreen` fills those from `AddForms`
  * when the screen is editable, and passes nothing at all when it is not.
  */
 
-import { useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 
+import { milestoneAnchor, milestoneIdFromHash } from '@/lib/career/anchors';
 import { milestoneProgress, percent, progressOf } from '@/lib/career/rollup';
 import type { IsoDate } from '@/lib/career/types';
 import { formatDetailDay } from './ProgressBlock';
@@ -300,7 +305,8 @@ function MilestoneEntry({
     progress.totalCount > 0 ? `${doneCount} of ${progress.totalCount}` : 'No tasks yet';
 
   return (
-    <li className="border-l border-rule pl-5 sm:pl-6">
+    // The anchor the master table links a milestone row to.
+    <li id={milestoneAnchor(milestone.id)} className="border-l border-rule pl-5 sm:pl-6">
       <div className={open ? 'rounded-r-[3px] bg-surface shadow-panel' : ''}>
         {/* The marker hangs off the header row, not off the whole entry, so it stays
             level with the title when the title wraps to two lines on a phone. */}
@@ -395,6 +401,39 @@ export default function Tree({
     const id = firstOpenId(milestones);
     return id ? { [id]: true } : {};
   });
+
+  const reduceMotion = useReducedMotion();
+  // The hash already acted on. Without it, any re-render of this screen — every
+  // inline save in the admin tree is one — would scroll back to the milestone the
+  // visit started at, in the middle of editing something else.
+  const handled = useRef<string | null>(null);
+
+  /**
+   * Arriving from the master table on `#milestone-<id>`: open that one, whatever
+   * its status, and bring it into view. Read in an effect rather than during
+   * render, because the server has no hash and the two renders have to agree.
+   */
+  const jumpToHash = useCallback(() => {
+    const hash = window.location.hash;
+    if (hash === handled.current) return;
+    handled.current = hash;
+
+    const id = milestoneIdFromHash(hash);
+    if (!id || !milestones.some((milestone) => milestone.id === id)) return;
+
+    setOpen((current) => ({ ...current, [id]: true }));
+    document.getElementById(milestoneAnchor(id))?.scrollIntoView({
+      block: 'center',
+      behavior: reduceMotion ? 'auto' : 'smooth',
+    });
+  }, [milestones, reduceMotion]);
+
+  useEffect(() => {
+    jumpToHash();
+    // A second link to the same goal only changes the hash, which is not a mount.
+    window.addEventListener('hashchange', jumpToHash);
+    return () => window.removeEventListener('hashchange', jumpToHash);
+  }, [jumpToHash]);
 
   const toggle = (id: string) => setOpen((current) => ({ ...current, [id]: !current[id] }));
 

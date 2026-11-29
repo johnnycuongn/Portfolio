@@ -18,7 +18,10 @@ export const dynamic = 'force-dynamic';
  * row as it was, so pressing Undo writes the old values back rather than just
  * repainting the screen and hoping.
  *
- * No DELETE. A task that turned out not to matter is moved, not erased.
+ * Archiving and deleting, kept deliberately parallel with the milestone route:
+ * `archivedAt` hides a row without destroying it, DELETE removes it, and DELETE
+ * is refused on a task that is already done — a ticked task is part of what the
+ * progress bar is counting, so it is reopened or archived, not erased.
  */
 
 /* --- route preamble: duplicated across the career routes, see goals/route.ts --- */
@@ -123,6 +126,7 @@ function undoFor(
 
 const TASK_COLUMNS = [
   'goalId',
+  'archivedAt',
   'milestoneId',
   'title',
   'status',
@@ -243,6 +247,9 @@ export async function PATCH(
     // an undo step restore the exact dates the row had before.
     if (has(body, 'startedOn')) patch.startedOn = optIso(body, 'startedOn') ?? null;
     if (has(body, 'completedAt')) patch.completedAt = optIso(body, 'completedAt') ?? null;
+    // Orthogonal to status, as on a milestone: an archived task keeps whatever
+    // it was, it simply stops being shown.
+    if (has(body, 'archivedAt')) patch.archivedAt = optIso(body, 'archivedAt') ?? null;
 
     if (Object.keys(patch).length === 0) {
       return Response.json({ ok: true, task: before, undo: [] });
@@ -260,5 +267,49 @@ export async function PATCH(
     return Response.json({ ok: true, task: after, undo: undo ? [undo] : [] });
   } catch (error) {
     return caught(error, 'api/career/tasks/[id] PATCH');
+  }
+}
+
+/* ------------------------------------------------------------------- DELETE */
+
+/**
+ * Remove a task outright.
+ *
+ * Refused once it is done, for the same reason the milestone route refuses a
+ * reached one: a ticked task is already counted in the progress behind this
+ * goal, and quietly removing it rewrites a number you have been reading. Reopen
+ * it first, or archive it — archiving takes it out of both the tree and the
+ * count, and leaves the row where it can be found again.
+ */
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+): Promise<Response> {
+  const denied = await adminOnly();
+  if (denied) return denied;
+
+  try {
+    const { id } = await context.params;
+
+    const [before] = await db.select().from(tasks).where(eq(tasks.id, id)).limit(1);
+    if (!before) return fail(404, 'not_found', 'No task with that id.');
+
+    if (before.status === 'done') {
+      return fail(
+        409,
+        'done_not_deletable',
+        'This task is already ticked, and it is counted in this goal\u2019s progress. Archive it to take it out of both, or reopen it first if you really do mean to delete it.',
+      );
+    }
+
+    await db.delete(tasks).where(eq(tasks.id, id));
+
+    revalidateCareer();
+
+    // No undo step: this one cannot be un-done by a PATCH, which is why the
+    // client asks twice before sending it.
+    return Response.json({ ok: true, deleted: before });
+  } catch (error) {
+    return caught(error, 'api/career/tasks/[id] DELETE');
   }
 }

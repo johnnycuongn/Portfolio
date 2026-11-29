@@ -19,7 +19,6 @@ import Heatmap from '../Heatmap';
 import CompletionTrend from '../Achievements/CompletionTrend';
 import QuarterBurnup from '../Achievements/QuarterBurnup';
 
-import TopBar from '../TopBar';
 import SummaryStrip from '../SummaryStrip';
 import DoingNow from '../Zones/DoingNow';
 import UpNext from '../Zones/UpNext';
@@ -60,12 +59,9 @@ export default async function Dashboard({ editable }: { editable: boolean }) {
 
   if (!load.ok) {
     return (
-      <>
-        <TopBar />
-        <div className="px-4 pb-16 pt-6 sm:px-8 sm:pt-8 lg:px-10">
-          <NotConnected reason={load.reason} />
-        </div>
-      </>
+      <div className="px-4 pb-16 pt-6 sm:px-8 sm:pt-8 lg:px-10">
+        <NotConnected reason={load.reason} />
+      </div>
     );
   }
 
@@ -151,21 +147,18 @@ export default async function Dashboard({ editable }: { editable: boolean }) {
     // strip already carries the same signal — the thinnest competency by evidence.
   };
 
+  // 16px gutter on a phone, so nothing inside a panel has to fight for width.
+  // `overflow-x-clip` is the page-level guarantee the brief asks for: the master
+  // table and the timeline each scroll inside their own container, and neither is
+  // allowed to hand a horizontal scrollbar to the document.
   return (
-    <>
-      <TopBar />
-      {/* 16px gutter on a phone, so nothing inside a panel has to fight for width.
-          `overflow-x-clip` is the page-level guarantee the brief asks for: the master
-          table and the timeline each scroll inside their own container, and neither
-          is allowed to hand a horizontal scrollbar to the document. */}
-      <div className="overflow-x-clip px-4 pb-24 pt-6 sm:px-8 sm:pt-8 lg:px-10">
-        {/* The document outline has to start somewhere, and every zone below is an
-            h2. Deliberately quiet: the timeline is the hero of this screen and the
-            readouts are the loud figures — a title competing with either would be
-            the third thing shouting. It names the screen and gets out of the way. */}
-        <h1 className="type-display mb-4 text-[13px] text-ink-muted sm:mb-5">Dashboard</h1>
-        <PanelHost initialLayout={data.layout} panels={panels} />
-      </div>
-    </>
+    <div className="overflow-x-clip px-4 pb-24 pt-6 sm:px-8 sm:pt-8 lg:px-10">
+      {/* The document outline has to start somewhere, and every zone below is an
+          h2. Deliberately quiet: the timeline is the hero of this screen and the
+          readouts are the loud figures — a title competing with either would be
+          the third thing shouting. It names the screen and gets out of the way. */}
+      <h1 className="type-display mb-4 text-[13px] text-ink-muted sm:mb-5">Dashboard</h1>
+      <PanelHost initialLayout={data.layout} panels={panels} />
+    </div>
   );
 }

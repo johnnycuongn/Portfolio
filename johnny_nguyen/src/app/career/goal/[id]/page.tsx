@@ -16,7 +16,7 @@ import { GoalDetailScreen, loadGoalDetail } from '../../_components/GoalDetail/H
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Goal — Ledger',
+  title: 'Goal — Career Dashboard',
   // Belt and braces with robots.ts: this is a personal career ledger, not content.
   robots: { index: false, follow: false },
 };

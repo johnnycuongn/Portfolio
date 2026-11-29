@@ -12,9 +12,15 @@
  *   - The ONLY thing that asks something of you is evidence on a milestone, and
  *     that lives in EvidenceCapture, not here.
  *
- * Nothing is deleted. `untickTask` and `reopenMilestone` move a row backwards;
- * they never remove it, and reopening a milestone deliberately leaves its
- * evidence in place — you earned it once.
+ * Moving a row backwards never removes it: `untickTask` and `reopenMilestone`
+ * change a status, and reopening a milestone deliberately leaves its evidence in
+ * place — you earned it once.
+ *
+ * Three things here do destroy something — `deleteTask`, `deleteMilestone` and
+ * `deleteGoal` — and they are the exceptions that prove the rule above. Each one
+ * is for a row that records an intention you changed your mind about rather than
+ * anything you did, none has an undo, and every caller asks twice before it
+ * reaches this file.
  *
  * Reads come from the server component. After a successful write this calls
  * `router.refresh()`, so the rendered numbers always come from Postgres rather
@@ -43,6 +49,7 @@ import type {
   IsoDate,
   ItemStatus,
 } from '@/lib/career/types';
+import type { GeneratedPlan } from './plan';
 
 /* ------------------------------------------------------------------ endpoints */
 
@@ -60,6 +67,7 @@ export const CAREER_API = {
   task: (id: string) => `/api/career/tasks/${encodeURIComponent(id)}`,
   reorderMilestones: (goalId: string) =>
     `/api/career/goals/${encodeURIComponent(goalId)}/milestones/reorder`,
+  plan: (goalId: string) => `/api/career/goals/${encodeURIComponent(goalId)}/plan`,
 } as const;
 
 /* ---------------------------------------------------------------------- dates */
@@ -180,6 +188,41 @@ export type GoalMutations = {
   untickTask: (task: TaskRef) => Promise<boolean>;
   addTask: (input: NewTaskInput) => Promise<string | null>;
 
+  /**
+   * Retitle a row in place. Resolves false without a request when the title has
+   * not actually changed, so closing an editor you only looked at is silent.
+   */
+  renameTask: (task: TaskRef, title: string) => Promise<boolean>;
+  renameMilestone: (milestone: MilestoneRef, title: string) => Promise<boolean>;
+
+  /**
+   * Out of the tree and out of the count, without destroying anything. Reversible,
+   * and the toast says so — `archivedAt` is a plain date column, so putting it
+   * back is one more PATCH.
+   */
+  archiveTask: (task: TaskRef) => Promise<boolean>;
+  archiveMilestone: (milestone: MilestoneRef) => Promise<boolean>;
+
+  /**
+   * The way back, for a row whose undo toast has long since gone. Without these
+   * two, "archived" would only be a polite word for "lost": the toast is the
+   * only other path back and it lasts a few seconds.
+   */
+  restoreTask: (taskId: string) => Promise<boolean>;
+  restoreMilestone: (milestoneId: string) => Promise<boolean>;
+
+  /**
+   * Gone. The server refuses both of these once the row is done or reached — the
+   * record is not something to edit out — so the failure here is a real sentence
+   * telling you to archive or reopen it instead, and it lands in the toast.
+   *
+   * There is no undo, which is why every caller asks twice first. Deleting a
+   * milestone does not delete its tasks; they come back up to the goal, and the
+   * resolved count says how many did.
+   */
+  deleteTask: (task: TaskRef) => Promise<boolean>;
+  deleteMilestone: (milestone: MilestoneRef) => Promise<{ releasedTasks: number } | null>;
+
   addMilestone: (input: NewMilestoneInput) => Promise<string | null>;
   completeMilestone: (
     milestone: MilestoneRef,
@@ -192,12 +235,38 @@ export type GoalMutations = {
   reorderMilestones: (orderedIds: readonly string[]) => Promise<boolean>;
 
   /**
+   * Write an approved generated plan: ticked milestones and their ticked tasks, in
+   * one request. Resolves to what was written, or to null having already said why.
+   *
+   * Deliberately one call rather than a loop over `addMilestone` / `addTask`. A
+   * five-milestone plan is fifteen writes, and fifteen writes over this driver
+   * means fifteen chances to leave a goal holding half a plan.
+   */
+  commitPlan: (plan: GeneratedPlan) => Promise<{ milestones: number; tasks: number } | null>;
+
+  /**
    * Edit the goal itself. Resolves to null when it saved, and to the sentence to
    * show the person when it did not — the server's own wording where there is
    * one, so `close_note_required` and `nesting_too_deep` read as instructions
    * rather than as a crash. The same sentence also goes to the toast.
    */
   updateGoal: (patch: GoalPatch) => Promise<string | null>;
+
+  /**
+   * Delete the goal itself, then leave for the dashboard — the moment this
+   * succeeds, the screen it was called from is about a row that no longer exists.
+   *
+   * Resolves to null when it is gone and to the sentence to show the person when
+   * it is not, exactly like `updateGoal`, so a locked session keeps you where you
+   * are with the reason in the toast.
+   *
+   * No success toast, and that is deliberate rather than missing: the toast lives
+   * in this provider, and this provider unmounts as the navigation lands. What
+   * would have gone in it is said *before* the press instead — `GoalEditForm`
+   * names the milestones and tasks that go with it and the child goals that do
+   * not. There is no undo either; the counting happens while it can still matter.
+   */
+  deleteGoal: () => Promise<string | null>;
 };
 
 /* ------------------------------------------------------------------ transport */
@@ -224,7 +293,18 @@ function stringField(payload: unknown, key: string): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
-async function send(url: string, method: 'POST' | 'PATCH', body: unknown): Promise<unknown> {
+/** Its sibling, for counts a route reports back. Anything non-finite reads as absent. */
+function numberField(payload: unknown, key: string): number | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const value = (payload as Record<string, unknown>)[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+async function send(
+  url: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  body: unknown,
+): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(url, {
@@ -274,14 +354,29 @@ function humanError(error: unknown): string {
 const UNDO_MS = 8000;
 const FLOURISH_MS = 1400;
 
+/**
+ * The pending key the generate/commit panel dims under. A literal, like `'order'`,
+ * because the thing being written is the plan rather than any one row.
+ */
+export const PLAN_KEY = 'plan';
+
+/** `1 milestone` / `3 milestones`. Only ever used on the plan toast. */
+function countLabel(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+
 /* ---------------------------------------------------------------------- hook */
 
 export function useGoalMutations({
   goalId,
   editable = true,
+  afterDeletePath = '/career/admin',
 }: {
   goalId: string;
   editable?: boolean;
+  /** Where `deleteGoal` goes once the goal is gone. The screen passes its own
+   *  `basePath`, so a delete leaves you in the tree you were already in. */
+  afterDeletePath?: string;
 }): GoalMutations {
   const router = useRouter();
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
@@ -334,7 +429,12 @@ export function useGoalMutations({
    * already shown the person why. `key` is the id the UI dims while it is out.
    */
   const run = useCallback(
-    async (key: string, url: string, method: 'POST' | 'PATCH', body: unknown): Promise<unknown | null> => {
+    async (
+      key: string,
+      url: string,
+      method: 'POST' | 'PATCH' | 'DELETE',
+      body: unknown,
+    ): Promise<unknown | null> => {
       if (!editable) {
         showToast('This view is read-only.', 'error', null);
         return null;
@@ -422,6 +522,61 @@ export function useGoalMutations({
       return result === null ? null : id;
     },
     [goalId, run],
+  );
+
+
+  /* ------------------------------------------- rename, archive, delete (tasks) */
+
+  /**
+   * Nothing is read off the response: the only thing a rename reports is whether
+   * it went through, and `run` has already said so if it did not.
+   */
+  const renameTask = useCallback<GoalMutations['renameTask']>(
+    async (task, title) => {
+      const next = title.trim();
+      if (!next) {
+        showToast('A task needs a title.', 'error', null);
+        return false;
+      }
+      const result = await run(task.id, CAREER_API.task(task.id), 'PATCH', { title: next });
+      return result !== null;
+    },
+    [run, showToast],
+  );
+
+  const archiveTask = useCallback<GoalMutations['archiveTask']>(
+    async (task) => {
+      const result = await run(task.id, CAREER_API.task(task.id), 'PATCH', {
+        archivedAt: todayIso(),
+      });
+      if (result === null) return false;
+      showToast('Archived.', 'neutral', () => {
+        dismissToast();
+        void run(task.id, CAREER_API.task(task.id), 'PATCH', { archivedAt: null });
+      });
+      return true;
+    },
+    [dismissToast, run, showToast],
+  );
+
+  const restoreTask = useCallback<GoalMutations['restoreTask']>(
+    async (taskId) => {
+      const result = await run(taskId, CAREER_API.task(taskId), 'PATCH', { archivedAt: null });
+      if (result !== null) showToast('Back in the tree.', 'neutral', null);
+      return result !== null;
+    },
+    [run, showToast],
+  );
+
+  const deleteTask = useCallback<GoalMutations['deleteTask']>(
+    async (task) => {
+      const result = await run(task.id, CAREER_API.task(task.id), 'DELETE', undefined);
+      if (result === null) return false;
+      // No undo callback: there is nothing to PATCH back to.
+      showToast('Deleted.', 'neutral', null);
+      return true;
+    },
+    [run, showToast],
   );
 
   /* ------------------------------------------------------------- milestones */
@@ -526,6 +681,68 @@ export function useGoalMutations({
     [run, showToast],
   );
 
+
+  /* -------------------------------------- rename, archive, delete (milestones) */
+
+  const renameMilestone = useCallback<GoalMutations['renameMilestone']>(
+    async (milestone, title) => {
+      const next = title.trim();
+      if (!next) {
+        showToast('A milestone needs a title.', 'error', null);
+        return false;
+      }
+      const result = await run(milestone.id, CAREER_API.milestone(milestone.id), 'PATCH', {
+        title: next,
+      });
+      return result !== null;
+    },
+    [run, showToast],
+  );
+
+  const archiveMilestone = useCallback<GoalMutations['archiveMilestone']>(
+    async (milestone) => {
+      const result = await run(milestone.id, CAREER_API.milestone(milestone.id), 'PATCH', {
+        archivedAt: todayIso(),
+      });
+      if (result === null) return false;
+      showToast('Archived. Its evidence is still on it.', 'neutral', () => {
+        dismissToast();
+        void run(milestone.id, CAREER_API.milestone(milestone.id), 'PATCH', { archivedAt: null });
+      });
+      return true;
+    },
+    [dismissToast, run, showToast],
+  );
+
+  const restoreMilestone = useCallback<GoalMutations['restoreMilestone']>(
+    async (milestoneId) => {
+      const result = await run(milestoneId, CAREER_API.milestone(milestoneId), 'PATCH', {
+        archivedAt: null,
+      });
+      if (result !== null) showToast('Back in the tree.', 'neutral', null);
+      return result !== null;
+    },
+    [run, showToast],
+  );
+
+  const deleteMilestone = useCallback<GoalMutations['deleteMilestone']>(
+    async (milestone) => {
+      const result = await run(milestone.id, CAREER_API.milestone(milestone.id), 'DELETE', undefined);
+      if (result === null) return null;
+
+      const released = numberField(result, 'releasedTasks') ?? 0;
+      showToast(
+        released === 0
+          ? 'Deleted.'
+          : `Deleted. ${countLabel(released, 'task')} moved up to the goal.`,
+        'neutral',
+        null,
+      );
+      return { releasedTasks: released };
+    },
+    [run, showToast],
+  );
+
   const reorderMilestones = useCallback<GoalMutations['reorderMilestones']>(
     async (orderedIds) => {
       if (orderedIds.length === 0) return true;
@@ -535,6 +752,40 @@ export function useGoalMutations({
       return result !== null;
     },
     [goalId, run],
+  );
+
+  /**
+   * Commit a generated plan. One request, one toast, one refresh.
+   *
+   * No undo on this one, and that is the honest choice rather than a missing
+   * feature: the reviewing happens *before* the write, in the panel, where every
+   * row has a checkbox and an editable title. By the time this runs you have
+   * already said yes to each line, so the toast reports what landed instead of
+   * offering to take it back.
+   */
+  const commitPlan = useCallback<GoalMutations['commitPlan']>(
+    async (plan) => {
+      if (plan.milestones.length === 0) return null;
+
+      const result = await run(PLAN_KEY, CAREER_API.plan(goalId), 'POST', {
+        action: 'commit',
+        plan,
+      });
+      if (result === null) return null;
+
+      const written = result as { milestones?: number; tasks?: number };
+      const milestoneCount = written.milestones ?? plan.milestones.length;
+      const taskCount =
+        written.tasks ?? plan.milestones.reduce((total, m) => total + m.tasks.length, 0);
+
+      showToast(
+        `Added ${countLabel(milestoneCount, 'milestone')} and ${countLabel(taskCount, 'task')}.`,
+        'neutral',
+        null,
+      );
+      return { milestones: milestoneCount, tasks: taskCount };
+    },
+    [goalId, run, showToast],
   );
 
   /* -------------------------------------------------------------- the goal */
@@ -571,6 +822,35 @@ export function useGoalMutations({
     [editable, goalId, mark, router, showToast],
   );
 
+  /**
+   * Written out longhand for the same reason as `updateGoal`, plus one of its
+   * own: `run` ends in `router.refresh()`, and refreshing a page whose goal has
+   * just been deleted renders the 404 for as long as the navigation takes. This
+   * pushes instead, and refreshes the dashboard it lands on so the row is
+   * actually gone from it rather than served out of the client router cache.
+   */
+  const deleteGoal = useCallback<GoalMutations['deleteGoal']>(async () => {
+    if (!editable) {
+      const message = 'This view is read-only.';
+      showToast(message, 'error', null);
+      return message;
+    }
+
+    mark(goalId, true);
+    try {
+      await send(CAREER_API.goal(goalId), 'DELETE', undefined);
+      router.push(afterDeletePath);
+      router.refresh();
+      return null;
+    } catch (error) {
+      const message = humanError(error);
+      showToast(message, 'error', null);
+      return message;
+    } finally {
+      mark(goalId, false);
+    }
+  }, [afterDeletePath, editable, goalId, mark, router, showToast]);
+
   return {
     editable,
     isPending,
@@ -586,8 +866,18 @@ export function useGoalMutations({
     completeMilestone,
     reopenMilestone,
     saveEvidence,
+    renameTask,
+    archiveTask,
+    restoreTask,
+    deleteTask,
+    renameMilestone,
+    archiveMilestone,
+    restoreMilestone,
+    deleteMilestone,
     reorderMilestones,
+    commitPlan,
     updateGoal,
+    deleteGoal,
   };
 }
 
@@ -620,13 +910,16 @@ const GoalEditingContext = createContext<GoalMutations | null>(null);
 export function GoalEditingProvider({
   goalId,
   editable = true,
+  afterDeletePath,
   children,
 }: {
   goalId: string;
   editable?: boolean;
+  /** Passed through to `deleteGoal`. See `useGoalMutations`. */
+  afterDeletePath?: string;
   children: ReactNode;
 }) {
-  const mutations = useGoalMutations({ goalId, editable });
+  const mutations = useGoalMutations({ goalId, editable, afterDeletePath });
   return createElement(GoalEditingContext.Provider, { value: mutations }, children);
 }
 
